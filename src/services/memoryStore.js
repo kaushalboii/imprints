@@ -1,141 +1,222 @@
 import { buildSeedMemories } from '../utils/photoTools'
 
 /**
- * Local-first IndexedDB storage engine for Kaushal's Private Memories,
- * with optional authenticated sync to an InstaBox / self-hosted Imprints Vault server.
+ * Server-only storage engine backed by Kaushal's InstaBox Vault (/data/imprints-vault).
+ * Photos and metadata are never persisted in local IndexedDB — media is fetched
+ * with Bearer auth into temporary in-memory blob: ObjectURLs for the active tab.
  */
 
-const DB_NAME = 'imprints_private_vault'
-const DB_VERSION = 1
-const STORE_NAME = 'memories'
-const META_KEY_SEEDED = 'imprints_seeded_v1'
+export const DEFAULT_REMOTE_URL = 'https://4545-agq2i7yzuidu26jymgrfnit3ea.instabox.tech'
+export const DEFAULT_MACHINE_ID = 'm_agq2i7yzuidu26jymgrfnit3ea'
+
+const LEGACY_DB_NAME = 'imprints_private_vault'
 const META_KEY_PIN_HASH = 'imprints_pin_hash_v1'
 const META_KEY_LOCKED = 'imprints_vault_locked_v1'
 const META_KEY_REMOTE_URL = 'imprints_remote_url_v1'
 const META_KEY_REMOTE_TOKEN = 'imprints_remote_token_v1'
+const META_KEY_INSTABOX_KEY = 'imprints_instabox_key_v1'
+const META_KEY_MACHINE_ID = 'imprints_instabox_machine_v1'
 
-function openDb() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION)
-    req.onupgradeneeded = () => {
-      const db = req.result
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' })
-        store.createIndex('createdAt', 'createdAt', { unique: false })
-      }
+// Session-only in-memory ObjectURL cache (never written to browser disk)
+const mediaUrlCache = new Map()
+const mediaDataUrlPending = new Map()
+
+export function purgeLocalIndexedDb() {
+  try {
+    if (typeof indexedDB !== 'undefined') {
+      indexedDB.deleteDatabase(LEGACY_DB_NAME)
     }
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
-  })
-}
-
-async function readAllRaw() {
-  const db = await openDb()
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly')
-    const req = tx.objectStore(STORE_NAME).getAll()
-    req.onsuccess = () => {
-      const items = req.result || []
-      items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-      resolve(items)
-    }
-    req.onerror = () => reject(req.error)
-  })
-}
-
-async function writeItemsRaw(items) {
-  if (!items?.length) return []
-  const db = await openDb()
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite')
-    const store = tx.objectStore(STORE_NAME)
-    for (const item of items) {
-      store.put(item)
-    }
-    tx.oncomplete = () => resolve(items)
-    tx.onerror = () => reject(tx.error)
-  })
-}
-
-async function deleteItemRaw(id) {
-  const db = await openDb()
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite')
-    tx.objectStore(STORE_NAME).delete(id)
-    tx.oncomplete = () => resolve()
-    tx.onerror = () => reject(tx.error)
-  })
-}
-
-async function ensureLocalSeeded() {
-  const existing = await readAllRaw()
-  const wasSeeded = localStorage.getItem(META_KEY_SEEDED) === '1'
-  if (!wasSeeded && existing.length === 0) {
-    const seeds = buildSeedMemories()
-    await writeItemsRaw(seeds)
-    localStorage.setItem(META_KEY_SEEDED, '1')
-    return seeds.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+    localStorage.removeItem('imprints_seeded_v1')
+  } catch {
+    // ignore
   }
-  return existing
 }
 
-// --- Remote Vault Sync (InstaBox / Custom HTTPS Backend) ---
+export function clearSessionMediaCache() {
+  for (const blobUrl of mediaUrlCache.values()) {
+    try {
+      URL.revokeObjectURL(blobUrl)
+    } catch {
+      // ignore
+    }
+  }
+  mediaUrlCache.clear()
+}
 
 export function getRemoteVaultConfig() {
-  const url = (localStorage.getItem(META_KEY_REMOTE_URL) || '').trim().replace(/\/+$/, '')
+  const savedUrl = (localStorage.getItem(META_KEY_REMOTE_URL) || '').trim().replace(/\/+$/, '')
+  const url = savedUrl || DEFAULT_REMOTE_URL
   const token = (localStorage.getItem(META_KEY_REMOTE_TOKEN) || '').trim()
+  const instaboxApiKey = (localStorage.getItem(META_KEY_INSTABOX_KEY) || '').trim()
+  const machineId = (localStorage.getItem(META_KEY_MACHINE_ID) || DEFAULT_MACHINE_ID).trim()
   return {
     url,
     token,
+    instaboxApiKey,
+    machineId,
     configured: Boolean(url && token),
   }
 }
 
-export function setRemoteVaultConfig({ url, token }) {
-  const cleanUrl = String(url || '').trim().replace(/\/+$/, '')
+export function setRemoteVaultConfig({ url, token, instaboxApiKey, machineId }) {
+  const cleanUrl = String(url || DEFAULT_REMOTE_URL).trim().replace(/\/+$/, '')
   const cleanToken = String(token || '').trim()
-  if (!cleanUrl) throw new Error('Server URL is required')
-  if (!/^https?:\/\/.+/.test(cleanUrl)) {
+  const cleanKey = String(instaboxApiKey || '').trim()
+  const cleanMachine = String(machineId || DEFAULT_MACHINE_ID).trim()
+
+  if (!cleanUrl || !/^https?:\/\/.+/.test(cleanUrl)) {
     throw new Error('Server URL must start with https:// (or http:// for localhost)')
   }
-  if (!cleanToken) throw new Error('Vault Bearer token is required')
+  if (!cleanToken) {
+    throw new Error('Vault Bearer token is required')
+  }
+
   localStorage.setItem(META_KEY_REMOTE_URL, cleanUrl)
   localStorage.setItem(META_KEY_REMOTE_TOKEN, cleanToken)
-  return { url: cleanUrl, token: cleanToken, configured: true }
+  if (cleanKey) localStorage.setItem(META_KEY_INSTABOX_KEY, cleanKey)
+  else localStorage.removeItem(META_KEY_INSTABOX_KEY)
+  if (cleanMachine) localStorage.setItem(META_KEY_MACHINE_ID, cleanMachine)
+
+  return getRemoteVaultConfig()
 }
 
 export function clearRemoteVaultConfig() {
-  localStorage.removeItem(META_KEY_REMOTE_URL)
   localStorage.removeItem(META_KEY_REMOTE_TOKEN)
-  return { url: '', token: '', configured: false }
+  clearSessionMediaCache()
+  return getRemoteVaultConfig()
 }
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms))
 }
 
-async function remoteFetch(baseUrl, token, reqPath, options = {}) {
-  const target = `${baseUrl.replace(/\/+$/, '')}${reqPath}`
-  const retryDelays = [1500, 3000]
+async function fetchWithTimeout(target, options = {}, timeoutMs = 20000) {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  try {
+    return await fetch(target, { ...options, signal: ctrl.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function triggerInstaboxWakeApi(instaboxApiKey, machineId) {
+  if (!instaboxApiKey || !machineId) return false
+  try {
+    const res = await fetchWithTimeout(
+      `https://api.instabox.sh/v1/machines/${encodeURIComponent(machineId)}/wake`,
+      {
+        method: 'POST',
+        headers: {
+          'X-API-Key': instaboxApiKey,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+      },
+      12000,
+    )
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function wakeRemoteServer({ url, instaboxApiKey, machineId, onStatus } = {}) {
+  const cfg = getRemoteVaultConfig()
+  const baseUrl = (url || cfg.url).replace(/\/+$/, '')
+  const apiKey = instaboxApiKey ?? cfg.instaboxApiKey
+  const mId = machineId ?? cfg.machineId
+
+  const delays = [1500, 2500, 3500, 5000, 6500, 8000]
+  let wakeApiTriggered = false
+
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
+    try {
+      const res = await fetchWithTimeout(`${baseUrl}/health`, { cache: 'no-store' }, 25000)
+      if (res.ok) {
+        return await res.json()
+      }
+      if (res.status === 503 || res.status === 502 || res.status === 504) {
+        if (!wakeApiTriggered && apiKey) {
+          wakeApiTriggered = true
+          onStatus?.('Starting InstaBox server...')
+          await triggerInstaboxWakeApi(apiKey, mId)
+        } else {
+          onStatus?.(`Waking InstaBox server (attempt ${attempt + 1})...`)
+        }
+        if (attempt < delays.length) {
+          await sleep(delays[attempt])
+          continue
+        }
+        throw new Error(
+          `InstaBox server returned HTTP ${res.status}. If it was manually stopped, start it in InstaBox (or add an InstaBox API key).`,
+        )
+      }
+      throw new Error(`Server health check failed (HTTP ${res.status})`)
+    } catch (err) {
+      if (!wakeApiTriggered && apiKey) {
+        wakeApiTriggered = true
+        onStatus?.('Starting InstaBox server...')
+        await triggerInstaboxWakeApi(apiKey, mId)
+      } else if (attempt < delays.length) {
+        onStatus?.(`Waking InstaBox server (attempt ${attempt + 1})...`)
+      }
+      if (attempt < delays.length) {
+        await sleep(delays[attempt])
+        continue
+      }
+      throw new Error(
+        err?.name === 'AbortError'
+          ? 'Timed out waiting for InstaBox server to wake up.'
+          : err?.message || 'Could not reach InstaBox server.',
+      )
+    }
+  }
+}
+
+async function remoteFetch(reqPath, options = {}, overrideCfg = null) {
+  const cfg = overrideCfg || getRemoteVaultConfig()
+  const baseUrl = cfg.url.replace(/\/+$/, '')
+  const target = `${baseUrl}${reqPath}`
+  const retryDelays = [1500, 3000, 5000]
 
   for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
     try {
       const headers = new Headers(options.headers || {})
-      if (token) headers.set('Authorization', `Bearer ${token}`)
-      const res = await fetch(target, { ...options, headers })
+      if (cfg.token) headers.set('Authorization', `Bearer ${cfg.token}`)
+      const res = await fetchWithTimeout(target, { ...options, headers }, 30000)
       if ([502, 503, 504].includes(res.status) && attempt < retryDelays.length) {
+        if (attempt === 0 && cfg.instaboxApiKey) {
+          await triggerInstaboxWakeApi(cfg.instaboxApiKey, cfg.machineId)
+        }
         await sleep(retryDelays[attempt])
         continue
       }
       return res
     } catch (err) {
       if (attempt < retryDelays.length) {
+        if (attempt === 0 && cfg.instaboxApiKey) {
+          await triggerInstaboxWakeApi(cfg.instaboxApiKey, cfg.machineId)
+        }
         await sleep(retryDelays[attempt])
         continue
       }
       throw err
     }
   }
+}
+
+async function fetchMediaBlobUrl(mediaPath, overrideCfg = null) {
+  if (!mediaPath) return ''
+  const cached = mediaUrlCache.get(mediaPath)
+  if (cached) return cached
+
+  const res = await remoteFetch(mediaPath, {}, overrideCfg)
+  if (!res.ok) throw new Error(`Failed loading media (${res.status})`)
+  const blob = await res.blob()
+  const blobUrl = URL.createObjectURL(blob)
+  mediaUrlCache.set(mediaPath, blobUrl)
+  return blobUrl
 }
 
 function blobToDataUrl(blob) {
@@ -147,22 +228,70 @@ function blobToDataUrl(blob) {
   })
 }
 
-async function fetchMediaDataUrl(baseUrl, token, mediaPath) {
-  const res = await remoteFetch(baseUrl, token, mediaPath)
+async function fetchMediaDataUrl(mediaPath) {
+  if (!mediaPath) return ''
+  const res = await remoteFetch(mediaPath)
   if (!res.ok) throw new Error(`Media fetch failed (${res.status})`)
-  const blob = await res.blob()
-  return blobToDataUrl(blob)
+  return blobToDataUrl(await res.blob())
 }
 
-export async function testRemoteVaultConnection(url, token) {
-  const cleanUrl = String(url || '').trim().replace(/\/+$/, '')
-  const cleanToken = String(token || '').trim()
-  const healthRes = await remoteFetch(cleanUrl, '', '/health')
-  if (!healthRes.ok) {
-    throw new Error(`Health check failed (HTTP ${healthRes.status})`)
+async function hydrateServerMemories(rawList, onStatus) {
+  const list = Array.isArray(rawList) ? rawList : []
+  const hydrated = new Array(list.length)
+  const batchSize = 6
+
+  for (let start = 0; start < list.length; start += batchSize) {
+    const slice = list.slice(start, start + batchSize)
+    await Promise.all(
+      slice.map(async (item, idx) => {
+        const thumbPath = item.thumbPath || item.imagePath
+        let thumbUrl = ''
+        try {
+          thumbUrl = await fetchMediaBlobUrl(thumbPath)
+        } catch (err) {
+          console.warn('Failed loading thumbnail for', item.id, err)
+        }
+        const cachedFull = item.imagePath ? mediaUrlCache.get(item.imagePath) : null
+        hydrated[start + idx] = {
+          ...item,
+          thumbUrl,
+          url: cachedFull || thumbUrl,
+        }
+      }),
+    )
+    if (onStatus && list.length > batchSize) {
+      const done = Math.min(list.length, start + batchSize)
+      onStatus(`Loading ${done} / ${list.length} memories from server...`)
+    }
   }
-  const health = await healthRes.json()
-  const listRes = await remoteFetch(cleanUrl, cleanToken, '/api/memories')
+
+  return hydrated.filter(Boolean).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+}
+
+export async function loadFullMediaUrl(shot) {
+  if (!shot?.imagePath) return shot?.url || ''
+  const cached = mediaUrlCache.get(shot.imagePath)
+  if (cached) return cached
+  if (mediaDataUrlPending.has(shot.imagePath)) {
+    return mediaDataUrlPending.get(shot.imagePath)
+  }
+  const p = fetchMediaBlobUrl(shot.imagePath).finally(() => {
+    mediaDataUrlPending.delete(shot.imagePath)
+  })
+  mediaDataUrlPending.set(shot.imagePath, p)
+  return p
+}
+
+export async function testRemoteVaultConnection({ url, token, instaboxApiKey, machineId, onStatus }) {
+  const cleanUrl = String(url || DEFAULT_REMOTE_URL).trim().replace(/\/+$/, '')
+  const cleanToken = String(token || '').trim()
+  const health = await wakeRemoteServer({
+    url: cleanUrl,
+    instaboxApiKey,
+    machineId,
+    onStatus,
+  })
+  const listRes = await remoteFetch('/api/memories', {}, { url: cleanUrl, token: cleanToken, instaboxApiKey, machineId })
   if (listRes.status === 401) {
     throw new Error('Connected to server, but Bearer token was rejected (401)')
   }
@@ -177,207 +306,103 @@ export async function testRemoteVaultConnection(url, token) {
   }
 }
 
-async function hydrateRemoteMemories(remoteList, localList, baseUrl, token) {
-  const localById = new Map(localList.map((m) => [m.id, m]))
-  const toSaveLocally = []
+// --- Server-Only Repository API ---
 
-  for (const r of remoteList) {
-    const local = localById.get(r.id)
-    const needsBinary = !local || !local.url || (r.updatedAt && (!local.updatedAt || r.updatedAt > local.updatedAt))
-    if (!needsBinary) {
-      // Refresh metadata if remote changed
-      if (r.updatedAt !== local.updatedAt) {
-        toSaveLocally.push({ ...local, ...r, url: local.url, thumbUrl: local.thumbUrl || local.url })
-      }
-      continue
-    }
-
-    let fullUrl = local?.url || ''
-    let thumbUrl = local?.thumbUrl || ''
-
-    if (!fullUrl && r.imagePath) {
-      fullUrl = await fetchMediaDataUrl(baseUrl, token, r.imagePath)
-    }
-    if (!thumbUrl && r.thumbPath) {
-      thumbUrl =
-        r.thumbPath === r.imagePath
-          ? fullUrl
-          : await fetchMediaDataUrl(baseUrl, token, r.thumbPath)
-    }
-    if (!fullUrl) continue
-
-    toSaveLocally.push({
-      ...r,
-      url: fullUrl,
-      thumbUrl: thumbUrl || fullUrl,
-    })
+export async function listMemories({ onStatus } = {}) {
+  purgeLocalIndexedDb()
+  const cfg = getRemoteVaultConfig()
+  if (!cfg.configured) {
+    throw new Error('AUTH_REQUIRED')
   }
 
-  if (toSaveLocally.length) {
-    await writeItemsRaw(toSaveLocally)
+  await wakeRemoteServer({ onStatus })
+  onStatus?.('Syncing memories from InstaBox...')
+
+  const res = await remoteFetch('/api/memories')
+  if (res.status === 401) {
+    throw new Error('AUTH_INVALID')
   }
-
-  // Remove stale local records that no longer exist on remote
-  const remoteIds = new Set(remoteList.map((r) => r.id))
-  for (const local of localList) {
-    if (!remoteIds.has(local.id)) {
-      await deleteItemRaw(local.id)
-    }
+  if (!res.ok) {
+    throw new Error(`Failed to fetch memories (HTTP ${res.status})`)
   }
-  localStorage.setItem(META_KEY_SEEDED, '1')
-  return readAllRaw()
-}
-
-export async function syncWithRemoteVault() {
-  const { url, token, configured } = getRemoteVaultConfig()
-  if (!configured) return ensureLocalSeeded()
-
-  const localList = await ensureLocalSeeded()
-  const res = await remoteFetch(url, token, '/api/memories')
-  if (!res.ok) throw new Error(`Remote sync failed (HTTP ${res.status})`)
   const data = await res.json()
-  let remoteList = Array.isArray(data?.memories) ? data.memories : []
-
-  // Push local items missing from remote (initial seed if remote is empty, or local user uploads)
-  const remoteIds = new Set(remoteList.map((m) => m.id))
-  const toPush =
-    remoteList.length === 0
-      ? localList
-      : localList.filter((m) => !m.isSample && !remoteIds.has(m.id))
-
-  if (toPush.length > 0) {
-    const pushRes = await remoteFetch(url, token, '/api/memories', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ memories: toPush }),
-    })
-    if (pushRes.ok) {
-      const pushedData = await pushRes.json()
-      if (Array.isArray(pushedData?.memories)) {
-        remoteList = pushedData.memories
-      }
-    }
-  }
-
-  return hydrateRemoteMemories(remoteList, localList, url, token)
-}
-
-// --- Public Repository API ---
-
-export async function listMemories() {
-  const localList = await ensureLocalSeeded()
-  const { url, token, configured } = getRemoteVaultConfig()
-  if (!configured) return localList
-
-  try {
-    const res = await remoteFetch(url, token, '/api/memories')
-    if (!res.ok) return localList
-    const data = await res.json()
-    const remoteList = Array.isArray(data?.memories) ? data.memories : []
-    if (remoteList.length === 0 && localList.length > 0) {
-      return syncWithRemoteVault()
-    }
-    return await hydrateRemoteMemories(remoteList, localList, url, token)
-  } catch (err) {
-    console.warn('Remote vault unavailable, using local IndexedDB cache:', err)
-    return localList
-  }
+  const rawList = Array.isArray(data?.memories) ? data.memories : []
+  return hydrateServerMemories(rawList, onStatus)
 }
 
 export async function addMemories(newItems) {
   if (!newItems?.length) return listMemories()
-  await writeItemsRaw(newItems)
-
-  const { url, token, configured } = getRemoteVaultConfig()
-  if (configured) {
-    const res = await remoteFetch(url, token, '/api/memories', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ memories: newItems }),
-    })
-    if (!res.ok) {
-      throw new Error(`Saved locally, but remote upload failed (HTTP ${res.status})`)
-    }
+  const res = await remoteFetch('/api/memories', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ memories: newItems }),
+  })
+  if (!res.ok) {
+    throw new Error(`Upload to InstaBox server failed (HTTP ${res.status})`)
   }
-  return readAllRaw()
+  const data = await res.json()
+  return hydrateServerMemories(data?.memories || [])
 }
 
 export async function updateMemory(id, patch) {
-  const db = await openDb()
-  const existing = await new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly')
-    const req = tx.objectStore(STORE_NAME).get(id)
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
+  const res = await remoteFetch(`/api/memories/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
   })
-  if (!existing) return readAllRaw()
-  const updatedItem = { ...existing, ...patch, updatedAt: Date.now() }
-  await writeItemsRaw([updatedItem])
-
-  const { url, token, configured } = getRemoteVaultConfig()
-  if (configured) {
-    await remoteFetch(url, token, `/api/memories/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patch),
-    }).catch((err) => console.warn('Remote update failed:', err))
+  if (!res.ok) {
+    throw new Error(`Update on server failed (HTTP ${res.status})`)
   }
-  return readAllRaw()
+  const data = await res.json()
+  return hydrateServerMemories(data?.memories || [])
 }
 
 export async function deleteMemory(id) {
-  await deleteItemRaw(id)
-
-  const { url, token, configured } = getRemoteVaultConfig()
-  if (configured) {
-    await remoteFetch(url, token, `/api/memories/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }).catch((err) => console.warn('Remote delete failed:', err))
+  const res = await remoteFetch(`/api/memories/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+  if (!res.ok) {
+    throw new Error(`Delete on server failed (HTTP ${res.status})`)
   }
-  return readAllRaw()
+  const data = await res.json()
+  return hydrateServerMemories(data?.memories || [])
 }
 
 export async function clearSampleMemories() {
-  const all = await readAllRaw()
-  const db = await openDb()
-  await new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite')
-    const store = tx.objectStore(STORE_NAME)
-    for (const item of all) {
-      if (item.isSample) store.delete(item.id)
-    }
-    tx.oncomplete = () => resolve()
-    tx.onerror = () => reject(tx.error)
-  })
-  localStorage.setItem(META_KEY_SEEDED, '1')
-
-  const { url, token, configured } = getRemoteVaultConfig()
-  if (configured) {
-    await remoteFetch(url, token, '/api/samples', { method: 'DELETE' }).catch((err) =>
-      console.warn('Remote clear samples failed:', err),
-    )
+  const res = await remoteFetch('/api/samples', { method: 'DELETE' })
+  if (!res.ok) {
+    throw new Error(`Clear samples failed (HTTP ${res.status})`)
   }
-  return readAllRaw()
+  const data = await res.json()
+  return hydrateServerMemories(data?.memories || [])
 }
 
 export async function restoreSampleMemories() {
   const seeds = buildSeedMemories()
-  await writeItemsRaw(seeds)
-  localStorage.setItem(META_KEY_SEEDED, '1')
-
-  const { url, token, configured } = getRemoteVaultConfig()
-  if (configured) {
-    await remoteFetch(url, token, '/api/memories', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ memories: seeds }),
-    }).catch((err) => console.warn('Remote restore samples failed:', err))
-  }
-  return readAllRaw()
+  return addMemories(seeds)
 }
 
 export async function exportVaultBackup() {
-  const memories = await readAllRaw()
+  const res = await remoteFetch('/api/memories')
+  if (!res.ok) throw new Error(`Export failed (HTTP ${res.status})`)
+  const data = await res.json()
+  const list = Array.isArray(data?.memories) ? data.memories : []
+
+  const memories = await Promise.all(
+    list.map(async (item) => {
+      const url = item.imagePath ? await fetchMediaDataUrl(item.imagePath) : ''
+      const thumbUrl =
+        item.thumbPath && item.thumbPath !== item.imagePath
+          ? await fetchMediaDataUrl(item.thumbPath)
+          : url
+      return {
+        ...item,
+        url,
+        thumbUrl,
+      }
+    }),
+  )
+
   return JSON.stringify(
     {
       app: 'imprints',
@@ -404,18 +429,8 @@ export async function importVaultBackup(jsonText) {
       visibility: item.visibility || 'private',
       isSample: Boolean(item.isSample),
     }))
-  await writeItemsRaw(clean)
-  localStorage.setItem(META_KEY_SEEDED, '1')
-
-  const { url, token, configured } = getRemoteVaultConfig()
-  if (configured && clean.length > 0) {
-    await remoteFetch(url, token, '/api/memories', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ memories: clean }),
-    }).catch((err) => console.warn('Remote backup sync failed:', err))
-  }
-  return readAllRaw()
+  if (!clean.length) return listMemories()
+  return addMemories(clean)
 }
 
 // --- Client-side Privacy Lock (SHA-256) ---

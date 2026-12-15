@@ -6,8 +6,6 @@ import {
   removeVaultPasscode,
   setRemoteVaultConfig,
   setVaultPasscode,
-  syncWithRemoteVault,
-  testRemoteVaultConnection,
 } from '../services/memoryStore'
 
 const VIEWS = [
@@ -57,7 +55,7 @@ export default function ShotChrome({
   onImportBackup,
   onLockNow,
   onPasscodeChange,
-  onMemoriesUpdated,
+  onReconnectServer,
 }) {
   const [aboutOpen, setAboutOpen] = useState(false)
   const [themeOpen, setThemeOpen] = useState(false)
@@ -68,9 +66,9 @@ export default function ShotChrome({
   const [pinStatus, setPinStatus] = useState('')
   const [importStatus, setImportStatus] = useState('')
   const [remoteCfg, setRemoteCfg] = useState(getRemoteVaultConfig)
-  const [remoteUrlInput, setRemoteUrlInput] = useState(() => getRemoteVaultConfig().url)
-  const [remoteTokenInput, setRemoteTokenInput] = useState(() => getRemoteVaultConfig().token)
-  const [remoteBusy, setRemoteBusy] = useState(false)
+  const [showWakeSettings, setShowWakeSettings] = useState(false)
+  const [instaboxKeyInput, setInstaboxKeyInput] = useState(() => getRemoteVaultConfig().instaboxApiKey)
+  const [machineIdInput, setMachineIdInput] = useState(() => getRemoteVaultConfig().machineId)
   const [remoteStatus, setRemoteStatus] = useState('')
   const aboutRef = useRef(null)
   const themeRef = useRef(null)
@@ -143,45 +141,27 @@ export default function ShotChrome({
     setTimeout(() => setPinStatus(''), 2500)
   }
 
-  const handleConnectRemote = async (e) => {
+  const handleSaveWakeKey = (e) => {
     e.preventDefault()
-    if (remoteBusy) return
-    setRemoteBusy(true)
-    setRemoteStatus('Connecting (waking server if paused)...')
     try {
-      const info = await testRemoteVaultConnection(remoteUrlInput, remoteTokenInput)
-      const saved = setRemoteVaultConfig({ url: remoteUrlInput, token: remoteTokenInput })
+      const saved = setRemoteVaultConfig({
+        url: remoteCfg.url,
+        token: remoteCfg.token,
+        instaboxApiKey: instaboxKeyInput,
+        machineId: machineIdInput,
+      })
       setRemoteCfg(saved)
-      const synced = await syncWithRemoteVault()
-      onMemoriesUpdated?.(synced)
-      setRemoteStatus(`Synced ${synced.length} memories (${info.storageDir})`)
+      setShowWakeSettings(false)
+      setRemoteStatus(saved.instaboxApiKey ? 'InstaBox auto-wake API key saved' : 'InstaBox API key cleared')
+      setTimeout(() => setRemoteStatus(''), 2500)
     } catch (err) {
-      setRemoteStatus(err?.message || 'Could not connect to remote vault')
-    } finally {
-      setRemoteBusy(false)
-    }
-  }
-
-  const handleSyncNow = async () => {
-    if (remoteBusy) return
-    setRemoteBusy(true)
-    setRemoteStatus('Syncing with remote vault...')
-    try {
-      const synced = await syncWithRemoteVault()
-      onMemoriesUpdated?.(synced)
-      setRemoteStatus(`Synced ${synced.length} memories`)
-    } catch (err) {
-      setRemoteStatus(err?.message || 'Sync failed')
-    } finally {
-      setRemoteBusy(false)
+      setRemoteStatus(err?.message || 'Could not save settings')
     }
   }
 
   const handleDisconnectRemote = () => {
-    const cleared = clearRemoteVaultConfig()
-    setRemoteCfg(cleared)
-    setRemoteStatus('Remote sync disconnected (local vault kept)')
-    setTimeout(() => setRemoteStatus(''), 3000)
+    clearRemoteVaultConfig()
+    onReconnectServer?.()
   }
 
   const isLight = effectiveTheme === 'light'
@@ -224,9 +204,7 @@ export default function ShotChrome({
                   flow, a filterable editorial grid, and an interactive world map.
                 </p>
                 <p className="body" style={{ color: 'var(--neutral-content-support)' }}>
-                  {remoteCfg.configured
-                    ? `Storing ${memoriesCount} ${memoriesCount === 1 ? 'memory' : 'memories'} in local IndexedDB + synced to your remote vault.`
-                    : `Currently storing ${memoriesCount} ${memoriesCount === 1 ? 'memory' : 'memories'} privately in your local IndexedDB vault until backend sync is linked.`}
+                  Storing {memoriesCount} {memoriesCount === 1 ? 'memory' : 'memories'} on your InstaBox server (`/data/imprints-vault`) with automatic wake and sync.
                 </p>
               </div>
 
@@ -326,54 +304,42 @@ export default function ShotChrome({
               <div className="shot-about-item" style={{ '--about-index': 4 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 420 }}>
                   <span className="caption" style={{ color: 'var(--neutral-content-support)' }}>
-                    Remote Storage Sync (InstaBox / Self-Hosted)
+                    InstaBox Server Storage (Auto-Sync Active)
                   </span>
-                  {!remoteCfg.configured ? (
-                    <form onSubmit={handleConnectRemote} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <span className="caption" style={{ fontFamily: 'var(--font-mono)', opacity: 0.85, wordBreak: 'break-all' }}>
+                    {remoteCfg.url}
+                  </span>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="imprints-pill-btn"
+                      onClick={() => setShowWakeSettings((v) => !v)}
+                    >
+                      {showWakeSettings ? 'Hide Auto-Wake Key' : remoteCfg.instaboxApiKey ? 'Auto-Wake Key Set' : 'Add Auto-Wake Key'}
+                    </button>
+                    <button type="button" className="imprints-pill-btn" onClick={handleDisconnectRemote}>
+                      Switch Token
+                    </button>
+                  </div>
+                  {showWakeSettings && (
+                    <form onSubmit={handleSaveWakeKey} style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
                       <input
-                        type="url"
+                        type="password"
                         className="imprints-input"
-                        placeholder="https://4545-....instabox.tech"
-                        value={remoteUrlInput}
-                        onChange={(e) => setRemoteUrlInput(e.target.value)}
+                        placeholder="InstaBox API Key (ibk_...)"
+                        value={instaboxKeyInput}
+                        onChange={(e) => setInstaboxKeyInput(e.target.value)}
                       />
-                      <div style={{ display: 'flex', gap: 8 }}>
-                        <input
-                          type="password"
-                          className="imprints-input"
-                          placeholder="Vault Bearer token"
-                          value={remoteTokenInput}
-                          onChange={(e) => setRemoteTokenInput(e.target.value)}
-                        />
-                        <button
-                          type="submit"
-                          className="imprints-pill-btn imprints-pill-btn-primary"
-                          disabled={remoteBusy}
-                          style={{ flex: 'none' }}
-                        >
-                          {remoteBusy ? 'Syncing...' : 'Connect'}
-                        </button>
-                      </div>
+                      <input
+                        className="imprints-input"
+                        placeholder="Machine ID (m_...)"
+                        value={machineIdInput}
+                        onChange={(e) => setMachineIdInput(e.target.value)}
+                      />
+                      <button type="submit" className="imprints-pill-btn imprints-pill-btn-primary" style={{ alignSelf: 'flex-start' }}>
+                        Save Auto-Wake Key
+                      </button>
                     </form>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <span className="caption" style={{ fontFamily: 'var(--font-mono)', opacity: 0.85, wordBreak: 'break-all' }}>
-                        {remoteCfg.url}
-                      </span>
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                        <button
-                          type="button"
-                          className="imprints-pill-btn imprints-pill-btn-primary"
-                          disabled={remoteBusy}
-                          onClick={handleSyncNow}
-                        >
-                          {remoteBusy ? 'Syncing...' : 'Sync Now'}
-                        </button>
-                        <button type="button" className="imprints-pill-btn" onClick={handleDisconnectRemote}>
-                          Disconnect
-                        </button>
-                      </div>
-                    </div>
                   )}
                   {remoteStatus && (
                     <span className="caption" style={{ color: 'var(--neutral-content-support)' }}>

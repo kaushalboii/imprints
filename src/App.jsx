@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   addMemories,
   clearSampleMemories,
   deleteMemory,
   exportVaultBackup,
+  getRemoteVaultConfig,
   getVaultLockState,
   importVaultBackup,
   listMemories,
@@ -20,6 +21,7 @@ import ShotMap from './components/ShotMap'
 import ShotViewer from './components/ShotViewer'
 import UploadModal from './components/UploadModal'
 import VaultLockOverlay from './components/VaultLockOverlay'
+import ServerConnectOverlay from './components/ServerConnectOverlay'
 
 function getInitialView() {
   const hash = window.location.hash.replace(/^#\/?/, '')
@@ -31,6 +33,11 @@ export default function App() {
   const [memories, setMemories] = useState([])
   const [loaded, setLoaded] = useState(false)
   const [texturesReady, setTexturesReady] = useState(false)
+  const [syncStatus, setSyncStatus] = useState('Connecting to InstaBox server...')
+  const [serverState, setServerState] = useState(() =>
+    getRemoteVaultConfig().configured ? 'loading' : 'auth',
+  ) // 'loading' | 'ready' | 'auth' | 'offline'
+  const [serverError, setServerError] = useState('')
   const [view, setView] = useState(getInitialView)
   const [themePref, setThemePref] = useState(() => localStorage.getItem('imprints_theme') || 'dark')
   const [systemDark, setSystemDark] = useState(
@@ -39,6 +46,7 @@ export default function App() {
   const [selected, setSelected] = useState(null) // { shot, sourceRect }
   const [uploadOpen, setUploadOpen] = useState(false)
   const [vaultState, setVaultState] = useState(getVaultLockState)
+  const lastSyncAtRef = useRef(0)
 
   const effectiveTheme = themePref === 'system' ? (systemDark ? 'dark' : 'light') : themePref
 
@@ -58,21 +66,65 @@ export default function App() {
     localStorage.setItem('imprints_theme', themePref)
   }, [effectiveTheme, themePref])
 
-  useEffect(() => {
-    listMemories()
-      .then((list) => {
-        setMemories(list)
-        setLoaded(true)
-        if (getInitialView() !== 'flow' || list.length === 0) {
-          setTexturesReady(true)
-        }
+  const loadFromServer = useCallback(async ({ showCover = false, onStatus } = {}) => {
+    const cfg = getRemoteVaultConfig()
+    if (!cfg.configured) {
+      setServerState('auth')
+      setLoaded(true)
+      setTexturesReady(true)
+      return
+    }
+    if (showCover) {
+      setLoaded(false)
+      setServerState('loading')
+    }
+    setServerError('')
+    try {
+      const list = await listMemories({
+        onStatus: (msg) => {
+          setSyncStatus(msg)
+          onStatus?.(msg)
+        },
       })
-      .catch((err) => {
-        console.error('Failed loading vault:', err)
-        setLoaded(true)
+      lastSyncAtRef.current = Date.now()
+      setMemories(list)
+      setServerState('ready')
+      setLoaded(true)
+      if (getInitialView() !== 'flow' || list.length === 0) {
         setTexturesReady(true)
-      })
+      }
+    } catch (err) {
+      console.error('Server sync failed:', err)
+      if (err?.message === 'AUTH_REQUIRED' || err?.message === 'AUTH_INVALID') {
+        setServerError(err.message === 'AUTH_INVALID' ? 'Bearer token rejected by server.' : '')
+        setServerState('auth')
+      } else {
+        setServerError(err?.message || 'Could not reach InstaBox server.')
+        setServerState('offline')
+      }
+      setLoaded(true)
+      setTexturesReady(true)
+    }
   }, [])
+
+  useEffect(() => {
+    if (!vaultState.isLocked) {
+      loadFromServer()
+    }
+  }, [vaultState.isLocked, loadFromServer])
+
+  // Auto-wake & re-sync if user returns to the tab after >3 minutes away
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') return
+      if (vaultState.isLocked || serverState !== 'ready') return
+      if (Date.now() - lastSyncAtRef.current > 3 * 60 * 1000) {
+        loadFromServer()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [vaultState.isLocked, serverState, loadFromServer])
 
   const changeView = useCallback((nextView) => {
     setView(nextView)
@@ -81,11 +133,13 @@ export default function App() {
 
   const handleSaveMemories = async (items) => {
     const updated = await addMemories(items)
+    lastSyncAtRef.current = Date.now()
     setMemories(updated)
   }
 
   const handleUpdateMemory = async (id, patch) => {
     const updated = await updateMemory(id, patch)
+    lastSyncAtRef.current = Date.now()
     setMemories(updated)
     setSelected((prev) =>
       prev?.shot?.id === id
@@ -96,17 +150,20 @@ export default function App() {
 
   const handleDeleteMemory = async (id) => {
     const updated = await deleteMemory(id)
+    lastSyncAtRef.current = Date.now()
     setMemories(updated)
     setSelected(null)
   }
 
   const handleClearSamples = async () => {
     const updated = await clearSampleMemories()
+    lastSyncAtRef.current = Date.now()
     setMemories(updated)
   }
 
   const handleRestoreSamples = async () => {
     const updated = await restoreSampleMemories()
+    lastSyncAtRef.current = Date.now()
     setMemories(updated)
   }
 
@@ -125,6 +182,7 @@ export default function App() {
     const text = await file.text()
     const prevCount = memories.length
     const updated = await importVaultBackup(text)
+    lastSyncAtRef.current = Date.now()
     setMemories(updated)
     return Math.max(0, updated.length - prevCount) || updated.length
   }
@@ -149,9 +207,20 @@ export default function App() {
     return <VaultLockOverlay onUnlock={handleUnlock} />
   }
 
+  if (serverState === 'auth' || serverState === 'offline') {
+    return (
+      <ServerConnectOverlay
+        mode={serverState}
+        initialError={serverError}
+        onConnected={() => loadFromServer({ showCover: true })}
+        onRetry={(onStatus) => loadFromServer({ showCover: false, onStatus })}
+      />
+    )
+  }
+
   return (
     <>
-      <Cover ready={loaded && texturesReady} theme={effectiveTheme} />
+      <Cover ready={loaded && texturesReady} theme={effectiveTheme} statusText={syncStatus} />
 
       <ShotChrome
         activeView={view}
@@ -169,7 +238,7 @@ export default function App() {
         onImportBackup={handleImport}
         onLockNow={handleLockNow}
         onPasscodeChange={setVaultState}
-        onMemoriesUpdated={setMemories}
+        onReconnectServer={() => setServerState('auth')}
       />
 
       <main className="core shot-main">

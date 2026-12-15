@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatCoords, formatShotDateFull, hasCoords } from '../utils/formatters'
+import { loadFullMediaUrl } from '../services/memoryStore'
 import MapView from './MapView'
 
 function computeTargetPhotoRect(shot) {
@@ -116,9 +117,26 @@ export default function ShotViewer({
   const [editing, setEditing] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [imageLoaded, setImageLoaded] = useState(false)
+  const [fullSrc, setFullSrc] = useState(shot?.url || '')
   const [draft, setDraft] = useState({})
   const [targetRect, setTargetRect] = useState(() => computeTargetPhotoRect(shot))
   const photoWrapRef = useRef(null)
+
+  useEffect(() => {
+    let active = true
+    setFullSrc(shot?.url || '')
+    setImageLoaded(false)
+    if (shot?.imagePath) {
+      loadFullMediaUrl(shot)
+        .then((resolved) => {
+          if (active && resolved) setFullSrc(resolved)
+        })
+        .catch(() => {})
+    }
+    return () => {
+      active = false
+    }
+  }, [shot])
 
   useEffect(() => {
     setDraft({
@@ -260,7 +278,7 @@ export default function ShotViewer({
           borderRadius: 'var(--radius-8)',
         }}
       >
-        {shot.thumbUrl && shot.thumbUrl !== shot.url && (
+        {shot.thumbUrl && shot.thumbUrl !== fullSrc && (
           <img
             className="shot-viewer-placeholder"
             src={shot.thumbUrl}
@@ -271,7 +289,7 @@ export default function ShotViewer({
         <img
           className="shot-viewer-image"
           data-loaded={imageLoaded ? '' : undefined}
-          src={shot.url}
+          src={fullSrc || shot.thumbUrl || shot.url}
           alt={shot.title || 'Memory'}
           onLoad={() => setImageLoaded(true)}
         />

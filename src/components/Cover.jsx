@@ -24,7 +24,7 @@ function CounterColumn({ targetDigit, delayIndex }) {
   )
 }
 
-export default function Cover({ ready = false, theme = 'dark', onFinish }) {
+export default function Cover({ ready = false, theme = 'dark', statusText = '', onFinish }) {
   const [pct, setPct] = useState(0)
   const [exiting, setExiting] = useState(false)
   const [done, setDone] = useState(false)
@@ -73,12 +73,12 @@ export default function Cover({ ready = false, theme = 'dark', onFinish }) {
     return () => clearTimeout(t2)
   }, [exiting, onFinish])
 
-  // Failsafe so the cover can never trap the user
+  // Failsafe so the cover can never trap the user indefinitely
   useEffect(() => {
     const t = setTimeout(() => {
       setPct(100)
       setExiting(true)
-    }, 3200)
+    }, 45000)
     return () => clearTimeout(t)
   }, [])
 
@@ -101,11 +101,18 @@ export default function Cover({ ready = false, theme = 'dark', onFinish }) {
       <div className="cover-word">
         <HugeWord word="imprints" className="cover-huge" enter />
       </div>
-      <div className="body cover-counter" data-phase={pct >= 100 ? 'out' : 'in'}>
-        {pct === 100 && <CounterColumn targetDigit={hundreds} delayIndex={0} />}
-        {pct >= 10 && <CounterColumn targetDigit={tens} delayIndex={1} />}
-        <CounterColumn targetDigit={ones} delayIndex={2} />
-        <span className="cover-counter-unit">%</span>
+      <div className="body cover-counter" data-phase={pct >= 100 ? 'out' : 'in'} style={{ flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'inline-flex', alignItems: 'baseline' }}>
+          {pct === 100 && <CounterColumn targetDigit={hundreds} delayIndex={0} />}
+          {pct >= 10 && <CounterColumn targetDigit={tens} delayIndex={1} />}
+          <CounterColumn targetDigit={ones} delayIndex={2} />
+          <span className="cover-counter-unit">%</span>
+        </div>
+        {statusText && !ready && (
+          <span className="caption" style={{ color: 'var(--neutral-content-support)', opacity: 0.85 }}>
+            {statusText}
+          </span>
+        )}
       </div>
     </div>
   )
