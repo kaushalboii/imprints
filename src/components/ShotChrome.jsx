@@ -1,6 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import ButtonCustom from './ButtonCustom'
-import { removeVaultPasscode, setVaultPasscode } from '../services/memoryStore'
+import {
+  clearRemoteVaultConfig,
+  getRemoteVaultConfig,
+  removeVaultPasscode,
+  setRemoteVaultConfig,
+  setVaultPasscode,
+  syncWithRemoteVault,
+  testRemoteVaultConnection,
+} from '../services/memoryStore'
 
 const VIEWS = [
   { id: 'flow', label: 'Flow' },
@@ -49,6 +57,7 @@ export default function ShotChrome({
   onImportBackup,
   onLockNow,
   onPasscodeChange,
+  onMemoriesUpdated,
 }) {
   const [aboutOpen, setAboutOpen] = useState(false)
   const [themeOpen, setThemeOpen] = useState(false)
@@ -58,6 +67,11 @@ export default function ShotChrome({
   const [pinInput, setPinInput] = useState('')
   const [pinStatus, setPinStatus] = useState('')
   const [importStatus, setImportStatus] = useState('')
+  const [remoteCfg, setRemoteCfg] = useState(getRemoteVaultConfig)
+  const [remoteUrlInput, setRemoteUrlInput] = useState(() => getRemoteVaultConfig().url)
+  const [remoteTokenInput, setRemoteTokenInput] = useState(() => getRemoteVaultConfig().token)
+  const [remoteBusy, setRemoteBusy] = useState(false)
+  const [remoteStatus, setRemoteStatus] = useState('')
   const aboutRef = useRef(null)
   const themeRef = useRef(null)
   const importRef = useRef(null)
@@ -129,6 +143,47 @@ export default function ShotChrome({
     setTimeout(() => setPinStatus(''), 2500)
   }
 
+  const handleConnectRemote = async (e) => {
+    e.preventDefault()
+    if (remoteBusy) return
+    setRemoteBusy(true)
+    setRemoteStatus('Connecting (waking server if paused)...')
+    try {
+      const info = await testRemoteVaultConnection(remoteUrlInput, remoteTokenInput)
+      const saved = setRemoteVaultConfig({ url: remoteUrlInput, token: remoteTokenInput })
+      setRemoteCfg(saved)
+      const synced = await syncWithRemoteVault()
+      onMemoriesUpdated?.(synced)
+      setRemoteStatus(`Synced ${synced.length} memories (${info.storageDir})`)
+    } catch (err) {
+      setRemoteStatus(err?.message || 'Could not connect to remote vault')
+    } finally {
+      setRemoteBusy(false)
+    }
+  }
+
+  const handleSyncNow = async () => {
+    if (remoteBusy) return
+    setRemoteBusy(true)
+    setRemoteStatus('Syncing with remote vault...')
+    try {
+      const synced = await syncWithRemoteVault()
+      onMemoriesUpdated?.(synced)
+      setRemoteStatus(`Synced ${synced.length} memories`)
+    } catch (err) {
+      setRemoteStatus(err?.message || 'Sync failed')
+    } finally {
+      setRemoteBusy(false)
+    }
+  }
+
+  const handleDisconnectRemote = () => {
+    const cleared = clearRemoteVaultConfig()
+    setRemoteCfg(cleared)
+    setRemoteStatus('Remote sync disconnected (local vault kept)')
+    setTimeout(() => setRemoteStatus(''), 3000)
+  }
+
   const isLight = effectiveTheme === 'light'
   const highlightedLight = hoveredTheme ? hoveredTheme === 'light' : isLight
 
@@ -169,7 +224,9 @@ export default function ShotChrome({
                   flow, a filterable editorial grid, and an interactive world map.
                 </p>
                 <p className="body" style={{ color: 'var(--neutral-content-support)' }}>
-                  Currently storing {memoriesCount} {memoriesCount === 1 ? 'memory' : 'memories'} privately in your local IndexedDB vault until backend sync is linked.
+                  {remoteCfg.configured
+                    ? `Storing ${memoriesCount} ${memoriesCount === 1 ? 'memory' : 'memories'} in local IndexedDB + synced to your remote vault.`
+                    : `Currently storing ${memoriesCount} ${memoriesCount === 1 ? 'memory' : 'memories'} privately in your local IndexedDB vault until backend sync is linked.`}
                 </p>
               </div>
 
@@ -266,7 +323,67 @@ export default function ShotChrome({
                 </div>
               </div>
 
-              <div className="shot-about-item shot-about-footer" style={{ '--about-index': 4 }}>
+              <div className="shot-about-item" style={{ '--about-index': 4 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 420 }}>
+                  <span className="caption" style={{ color: 'var(--neutral-content-support)' }}>
+                    Remote Storage Sync (InstaBox / Self-Hosted)
+                  </span>
+                  {!remoteCfg.configured ? (
+                    <form onSubmit={handleConnectRemote} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <input
+                        type="url"
+                        className="imprints-input"
+                        placeholder="https://4545-....instabox.tech"
+                        value={remoteUrlInput}
+                        onChange={(e) => setRemoteUrlInput(e.target.value)}
+                      />
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <input
+                          type="password"
+                          className="imprints-input"
+                          placeholder="Vault Bearer token"
+                          value={remoteTokenInput}
+                          onChange={(e) => setRemoteTokenInput(e.target.value)}
+                        />
+                        <button
+                          type="submit"
+                          className="imprints-pill-btn imprints-pill-btn-primary"
+                          disabled={remoteBusy}
+                          style={{ flex: 'none' }}
+                        >
+                          {remoteBusy ? 'Syncing...' : 'Connect'}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <span className="caption" style={{ fontFamily: 'var(--font-mono)', opacity: 0.85, wordBreak: 'break-all' }}>
+                        {remoteCfg.url}
+                      </span>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="imprints-pill-btn imprints-pill-btn-primary"
+                          disabled={remoteBusy}
+                          onClick={handleSyncNow}
+                        >
+                          {remoteBusy ? 'Syncing...' : 'Sync Now'}
+                        </button>
+                        <button type="button" className="imprints-pill-btn" onClick={handleDisconnectRemote}>
+                          Disconnect
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {remoteStatus && (
+                    <span className="caption" style={{ color: 'var(--neutral-content-support)' }}>
+                      {remoteStatus}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="shot-about-item shot-about-footer" style={{ '--about-index': 5 }}>
                 <div className="shot-about-author">
                   <div className="shot-about-author-text">
                     <span className="label strong">M Kaushal Maran</span>

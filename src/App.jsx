@@ -169,6 +169,7 @@ export default function App() {
         onImportBackup={handleImport}
         onLockNow={handleLockNow}
         onPasscodeChange={setVaultState}
+        onMemoriesUpdated={setMemories}
       />
 
       <main className="core shot-main">
