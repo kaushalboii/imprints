@@ -14,6 +14,13 @@ const USERS_FILE = path.join(DATA_DIR, 'users.json')
 const ACCESS_REQUESTS_FILE = path.join(DATA_DIR, 'access-requests.json')
 const MAX_BODY_BYTES = Number(process.env.MAX_BODY_BYTES || 64 * 1024 * 1024)
 const SESSION_TTL_MS = Number(process.env.SESSION_TTL_MS || 6 * 60 * 60 * 1000)
+const OWNER_USERNAMES = new Set(
+  (process.env.OWNER_USERNAMES || 'kaushal,kaushalboii')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean),
+)
+const revokedJtis = new Set()
 const GITHUB_REPO = process.env.GITHUB_NOTIFY_REPO || 'kaushalboii/imprints'
 const GITHUB_NOTIFY_TOKEN = (process.env.GITHUB_NOTIFY_TOKEN || '').trim()
 const NOTIFY_EMAIL = (process.env.NOTIFY_EMAIL || 'kaushal.work.0809@gmail.com').trim()
@@ -242,15 +249,15 @@ function constantTimeEquals(aStr, bStr) {
 function createSessionToken(sub = 'owner') {
   const payloadObj = {
     sub,
+    jti: crypto.randomBytes(12).toString('hex'),
     exp: Date.now() + SESSION_TTL_MS,
-    nonce: crypto.randomBytes(8).toString('hex'),
   }
   const payload = Buffer.from(JSON.stringify(payloadObj)).toString('base64url')
   const sig = crypto.createHmac('sha256', vaultToken).update(payload).digest('hex')
   return `sess_${payload}.${sig}`
 }
 
-function verifySessionToken(token) {
+function parseSessionToken(token) {
   if (!token || !token.startsWith('sess_') || !vaultToken) return null
   const body = token.slice(5)
   const dotIdx = body.lastIndexOf('.')
@@ -262,7 +269,8 @@ function verifySessionToken(token) {
   try {
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
     if (!parsed?.exp || Date.now() > parsed.exp) return null
-    return parsed.sub || 'owner'
+    if (parsed?.jti && revokedJtis.has(parsed.jti)) return null
+    return parsed
   } catch {
     return null
   }
@@ -272,8 +280,8 @@ function getAuthSub(req) {
   const header = req.headers.authorization || ''
   if (!header.startsWith('Bearer ')) return null
   const supplied = header.slice(7).trim()
-  const sub = verifySessionToken(supplied)
-  if (sub) return sub
+  const parsed = parseSessionToken(supplied)
+  if (parsed) return parsed.sub || 'owner'
   if (constantTimeEquals(supplied, vaultToken)) return 'owner'
   return null
 }
@@ -637,26 +645,25 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req)
       const rawUser = String(body?.username || '').trim().toLowerCase()
       const supplied = String(body?.password || '').trim()
-      if (!supplied) {
-        sendJson(res, 400, { error: 'Password is required' })
+      if (!rawUser || !supplied) {
+        sendJson(res, 400, { error: 'Username and password are required' })
         return
       }
 
-      // Owner login (blank username or 'owner')
-      if (!rawUser || rawUser === 'owner') {
+      // Owner login (kaushal or kaushalboii)
+      if (OWNER_USERNAMES.has(rawUser)) {
         const matchesPassword = passwordRecord && verifyPasswordScrypt(supplied, passwordRecord)
-        const matchesToken = constantTimeEquals(supplied, vaultToken)
-        if (!matchesPassword && !matchesToken) {
+        if (!matchesPassword) {
           bumpRateLimit(unlockAttempts, ip, UNLOCK_WINDOW_MS)
           sendJson(res, 401, {
             error: passwordRecord
-              ? 'Incorrect vault password'
+              ? 'Invalid username or password'
               : 'Vault password not set on server yet',
           })
           return
         }
         unlockAttempts.delete(ip)
-        sendJson(res, 200, { ok: true, sub: 'owner', token: createSessionToken('owner') })
+        sendJson(res, 200, { ok: true, sub: rawUser, token: createSessionToken('owner') })
         return
       }
 
@@ -673,6 +680,16 @@ const server = http.createServer(async (req, res) => {
       const sub = `user:${cleanUser}`
       await ensureSpace(sub)
       sendJson(res, 200, { ok: true, sub, token: createSessionToken(sub) })
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/logout') {
+      const header = req.headers.authorization || ''
+      if (header.startsWith('Bearer ')) {
+        const parsed = parseSessionToken(header.slice(7).trim())
+        if (parsed?.jti) revokedJtis.add(parsed.jti)
+      }
+      sendJson(res, 200, { ok: true })
       return
     }
 

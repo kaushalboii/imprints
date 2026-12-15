@@ -37,6 +37,9 @@ jobs:
         run: npm ci
 
       - name: Build production bundle
+        env:
+          VITE_VAULT_URL: ${{ secrets.VAULT_URL }}
+          VITE_VAULT_MACHINE_ID: ${{ secrets.VAULT_MACHINE_ID }}
         run: npm run build
 
       - name: Add .nojekyll for GitHub Pages

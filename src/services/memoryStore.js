@@ -8,8 +8,8 @@ import { buildSeedMemories } from '../utils/photoTools'
  *   a Bearer token, wakes the InstaBox server if paused, and syncs directly with /data/imprints-vault.
  */
 
-export const DEFAULT_REMOTE_URL = 'https://4545-agq2i7yzuidu26jymgrfnit3ea.instabox.tech'
-export const DEFAULT_MACHINE_ID = 'm_agq2i7yzuidu26jymgrfnit3ea'
+export const DEFAULT_REMOTE_URL = (import.meta.env.VITE_VAULT_URL || '').trim().replace(/\/+$/, '')
+export const DEFAULT_MACHINE_ID = (import.meta.env.VITE_VAULT_MACHINE_ID || '').trim()
 
 const LEGACY_DB_NAME = 'imprints_private_vault'
 const META_KEY_REMOTE_URL = 'imprints_remote_url_v1'
@@ -38,8 +38,11 @@ export function purgeLocalIndexedDb() {
     localStorage.removeItem('imprints_seeded_v1')
     localStorage.removeItem('imprints_pin_hash_v1')
     localStorage.removeItem('imprints_vault_locked_v1')
-    // Ensure old persistent tokens do not auto-unlock across new visits
     localStorage.removeItem(META_KEY_REMOTE_TOKEN)
+    localStorage.removeItem(META_KEY_REMOTE_URL)
+    localStorage.removeItem(META_KEY_REMOTE_SPACE)
+    localStorage.removeItem(META_KEY_INSTABOX_KEY)
+    localStorage.removeItem(META_KEY_MACHINE_ID)
   } catch {
     // ignore
   }
@@ -57,12 +60,12 @@ export function clearSessionMediaCache() {
 }
 
 export function getRemoteVaultConfig() {
-  const savedUrl = (localStorage.getItem(META_KEY_REMOTE_URL) || '').trim().replace(/\/+$/, '')
+  const savedUrl = (sessionStorage.getItem(META_KEY_REMOTE_URL) || '').trim().replace(/\/+$/, '')
   const url = savedUrl || DEFAULT_REMOTE_URL
   const token = (sessionStorage.getItem(META_KEY_REMOTE_TOKEN) || '').trim()
-  const space = (sessionStorage.getItem(META_KEY_REMOTE_SPACE) || 'owner').trim()
-  const instaboxApiKey = (localStorage.getItem(META_KEY_INSTABOX_KEY) || '').trim()
-  const machineId = (localStorage.getItem(META_KEY_MACHINE_ID) || DEFAULT_MACHINE_ID).trim()
+  const space = (sessionStorage.getItem(META_KEY_REMOTE_SPACE) || '').trim()
+  const instaboxApiKey = (sessionStorage.getItem(META_KEY_INSTABOX_KEY) || '').trim()
+  const machineId = (sessionStorage.getItem(META_KEY_MACHINE_ID) || DEFAULT_MACHINE_ID).trim()
   return {
     url,
     token,
@@ -85,18 +88,33 @@ export function saveWakeSettings({ url, instaboxApiKey, machineId }) {
   if (!cleanUrl || !/^https?:\/\/.+/.test(cleanUrl)) {
     throw new Error('Server URL must start with https:// (or http:// for localhost)')
   }
-  localStorage.setItem(META_KEY_REMOTE_URL, cleanUrl)
-  if (cleanKey) localStorage.setItem(META_KEY_INSTABOX_KEY, cleanKey)
-  else localStorage.removeItem(META_KEY_INSTABOX_KEY)
-  if (cleanMachine) localStorage.setItem(META_KEY_MACHINE_ID, cleanMachine)
+  if (cleanUrl !== DEFAULT_REMOTE_URL) {
+    sessionStorage.setItem(META_KEY_REMOTE_URL, cleanUrl)
+  } else {
+    sessionStorage.removeItem(META_KEY_REMOTE_URL)
+  }
+  if (cleanKey) sessionStorage.setItem(META_KEY_INSTABOX_KEY, cleanKey)
+  else sessionStorage.removeItem(META_KEY_INSTABOX_KEY)
+  if (cleanMachine && cleanMachine !== DEFAULT_MACHINE_ID) {
+    sessionStorage.setItem(META_KEY_MACHINE_ID, cleanMachine)
+  } else {
+    sessionStorage.removeItem(META_KEY_MACHINE_ID)
+  }
 
   return getRemoteVaultConfig()
 }
 
 export function lockServerVault() {
+  const cfg = getRemoteVaultConfig()
+  if (cfg.unlocked) {
+    remoteFetch('/api/logout', { method: 'POST' }, cfg).catch(() => {})
+  }
   sessionStorage.removeItem(META_KEY_REMOTE_TOKEN)
   sessionStorage.removeItem(META_KEY_REMOTE_SPACE)
-  localStorage.removeItem(META_KEY_REMOTE_TOKEN)
+  sessionStorage.removeItem(META_KEY_REMOTE_URL)
+  sessionStorage.removeItem(META_KEY_INSTABOX_KEY)
+  sessionStorage.removeItem(META_KEY_MACHINE_ID)
+  purgeLocalIndexedDb()
   clearSessionMediaCache()
   return listSampleMemories()
 }
@@ -297,10 +315,11 @@ export async function loadFullMediaUrl(shot) {
   return p
 }
 
-export async function unlockServerVault({ username = '', password, url, instaboxApiKey, machineId, onStatus }) {
+export async function unlockServerVault({ username, password, url, instaboxApiKey, machineId, onStatus }) {
   const cfg = saveWakeSettings({ url, instaboxApiKey, machineId })
   const cleanPw = String(password || '').trim()
   const cleanUser = String(username || '').trim().toLowerCase()
+  if (!cleanUser) throw new Error('Username is required')
   if (!cleanPw) throw new Error('Password is required')
 
   await wakeRemoteServer({
@@ -310,7 +329,7 @@ export async function unlockServerVault({ username = '', password, url, instabox
     onStatus,
   })
 
-  onStatus?.('Verifying vault password...')
+  onStatus?.('Verifying credentials...')
   const unlockRes = await remoteFetch(
     '/api/unlock',
     {
@@ -322,13 +341,11 @@ export async function unlockServerVault({ username = '', password, url, instabox
   )
 
   let sessionToken = ''
-  let space = 'owner'
+  let space = cleanUser
   if (unlockRes.ok) {
     const data = await unlockRes.json()
     sessionToken = String(data?.token || '').trim()
-    space = String(data?.sub || 'owner').trim()
-  } else if (unlockRes.status === 404 && cleanPw.startsWith('imp_')) {
-    sessionToken = cleanPw
+    space = String(data?.sub || cleanUser).trim()
   } else {
     let errMsg = `Unlock failed (HTTP ${unlockRes.status})`
     try {
@@ -346,7 +363,6 @@ export async function unlockServerVault({ username = '', password, url, instabox
 
   sessionStorage.setItem(META_KEY_REMOTE_TOKEN, sessionToken)
   sessionStorage.setItem(META_KEY_REMOTE_SPACE, space)
-  localStorage.removeItem(META_KEY_REMOTE_TOKEN)
   clearSessionMediaCache()
   return listMemories({ onStatus })
 }

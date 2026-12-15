@@ -21,11 +21,11 @@ export default function ServerConnectOverlay({
 }) {
   const existing = getRemoteVaultConfig()
   const [tab, setTab] = useState(mode === 'request' ? 'request' : mode)
-  const [url, setUrl] = useState(existing.url || DEFAULT_REMOTE_URL)
+  const [url, setUrl] = useState('')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [instaboxApiKey, setInstaboxApiKey] = useState(existing.instaboxApiKey || '')
-  const [machineId, setMachineId] = useState(existing.machineId || DEFAULT_MACHINE_ID)
+  const [machineId, setMachineId] = useState('')
   const [showAdvanced, setShowAdvanced] = useState(false)
 
   // Request Access form state
@@ -57,9 +57,9 @@ export default function ServerConnectOverlay({
       const list = await unlockServerVault({
         username,
         password,
-        url,
+        url: url.trim() || DEFAULT_REMOTE_URL,
         instaboxApiKey,
-        machineId,
+        machineId: machineId.trim() || DEFAULT_MACHINE_ID,
         onStatus: setStatus,
       })
       onUnlocked?.(list)
@@ -100,7 +100,11 @@ export default function ServerConnectOverlay({
     setBusy(true)
     setStatus('Saving key & waking server...')
     try {
-      saveWakeSettings({ url, instaboxApiKey, machineId })
+      saveWakeSettings({
+        url: url.trim() || DEFAULT_REMOTE_URL,
+        instaboxApiKey,
+        machineId: machineId.trim() || DEFAULT_MACHINE_ID,
+      })
       await onRetry?.(setStatus)
     } catch (err) {
       setError(err?.message || 'Server did not respond yet.')
@@ -236,32 +240,46 @@ export default function ServerConnectOverlay({
         )}
 
         {tab === 'auth' && (
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 10, textAlign: 'left' }}>
+          <form onSubmit={handleSubmit} autoComplete="off" style={{ display: 'flex', flexDirection: 'column', gap: 10, textAlign: 'left' }}>
             <div className="imprints-field">
-              <label>Username (leave blank for Kaushal)</label>
+              <label>Username</label>
               <input
+                type="text"
+                name="imprints_vault_user"
+                autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                readOnly
+                onFocus={(e) => e.currentTarget.removeAttribute('readOnly')}
+                autoFocus
                 className="imprints-input"
-                placeholder="Blank for owner, or your approved username"
+                placeholder="Enter username"
                 value={username}
                 onChange={(e) => {
                   setUsername(e.target.value)
                   setError('')
                 }}
+                required
               />
             </div>
 
             <div className="imprints-field">
-              <label>Vault Password</label>
+              <label>Password</label>
               <input
                 type="password"
-                autoFocus
+                name="imprints_vault_pass"
+                autoComplete="new-password"
+                readOnly
+                onFocus={(e) => e.currentTarget.removeAttribute('readOnly')}
                 className="imprints-input"
-                placeholder="Enter your password"
+                placeholder="Enter password"
                 value={password}
                 onChange={(e) => {
                   setPassword(e.target.value)
                   setError('')
                 }}
+                required
               />
             </div>
 
@@ -279,34 +297,37 @@ export default function ServerConnectOverlay({
                 textDecoration: 'underline',
               }}
             >
-              {showAdvanced ? 'Hide server & auto-wake options' : 'Advanced: custom server URL & auto-wake key'}
+              {showAdvanced ? 'Hide advanced options' : 'Advanced: custom server or auto-wake key'}
             </button>
 
             {showAdvanced && (
               <>
                 <div className="imprints-field">
-                  <label>Server URL</label>
+                  <label>Custom Server URL (Optional)</label>
                   <input
                     type="url"
                     className="imprints-input"
+                    placeholder="Leave blank to use default vault server"
                     value={url}
                     onChange={(e) => setUrl(e.target.value)}
                   />
                 </div>
                 <div className="imprints-field">
-                  <label>InstaBox API Key (Optional)</label>
+                  <label>Auto-Wake API Key (Optional)</label>
                   <input
                     type="password"
+                    autoComplete="new-password"
                     className="imprints-input"
-                    placeholder="ibk_..."
+                    placeholder="Optional API key"
                     value={instaboxApiKey}
                     onChange={(e) => setInstaboxApiKey(e.target.value)}
                   />
                 </div>
                 <div className="imprints-field">
-                  <label>Machine ID</label>
+                  <label>Machine ID (Optional)</label>
                   <input
                     className="imprints-input"
+                    placeholder="Leave blank for default"
                     value={machineId}
                     onChange={(e) => setMachineId(e.target.value)}
                   />
@@ -320,7 +341,7 @@ export default function ServerConnectOverlay({
                 variant="primary"
                 size="s"
                 style={{ '--button-custom-height': 'var(--core-40)' }}
-                disabled={busy || !password.trim()}
+                disabled={busy || !username.trim() || !password.trim()}
                 label={busy ? 'Unlocking...' : 'Unlock Vault'}
               />
               {onClose && (

@@ -290,6 +290,14 @@ html, body {
 .imprints-textarea:focus {
   border-color: var(--neutral-content-main-titles);
 }
+.imprints-input:-webkit-autofill,
+.imprints-input:-webkit-autofill:hover,
+.imprints-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--neutral-content-main-titles);
+  -webkit-box-shadow: 0 0 0 1000px var(--neutral-surface-main) inset;
+  box-shadow: 0 0 0 1000px var(--neutral-surface-main) inset;
+  transition: background-color 5000s ease-in-out 0s;
+}
 .imprints-textarea {
   resize: vertical;
   min-height: 64px;
