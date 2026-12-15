@@ -37,6 +37,8 @@ export function purgeLocalIndexedDb() {
     localStorage.removeItem('imprints_seeded_v1')
     localStorage.removeItem('imprints_pin_hash_v1')
     localStorage.removeItem('imprints_vault_locked_v1')
+    // Ensure old persistent tokens do not auto-unlock across new visits
+    localStorage.removeItem(META_KEY_REMOTE_TOKEN)
   } catch {
     // ignore
   }
@@ -56,7 +58,7 @@ export function clearSessionMediaCache() {
 export function getRemoteVaultConfig() {
   const savedUrl = (localStorage.getItem(META_KEY_REMOTE_URL) || '').trim().replace(/\/+$/, '')
   const url = savedUrl || DEFAULT_REMOTE_URL
-  const token = (localStorage.getItem(META_KEY_REMOTE_TOKEN) || '').trim()
+  const token = (sessionStorage.getItem(META_KEY_REMOTE_TOKEN) || '').trim()
   const instaboxApiKey = (localStorage.getItem(META_KEY_INSTABOX_KEY) || '').trim()
   const machineId = (localStorage.getItem(META_KEY_MACHINE_ID) || DEFAULT_MACHINE_ID).trim()
   return {
@@ -89,6 +91,7 @@ export function saveWakeSettings({ url, instaboxApiKey, machineId }) {
 }
 
 export function lockServerVault() {
+  sessionStorage.removeItem(META_KEY_REMOTE_TOKEN)
   localStorage.removeItem(META_KEY_REMOTE_TOKEN)
   clearSessionMediaCache()
   return listSampleMemories()
@@ -335,7 +338,8 @@ export async function unlockServerVault({ password, url, instaboxApiKey, machine
     throw new Error('Server did not return a valid session token')
   }
 
-  localStorage.setItem(META_KEY_REMOTE_TOKEN, sessionToken)
+  sessionStorage.setItem(META_KEY_REMOTE_TOKEN, sessionToken)
+  localStorage.removeItem(META_KEY_REMOTE_TOKEN)
   clearSessionMediaCache()
   return listMemories({ onStatus })
 }
@@ -354,6 +358,7 @@ export async function listMemories({ onStatus } = {}) {
 
   const res = await remoteFetch('/api/memories')
   if (res.status === 401) {
+    sessionStorage.removeItem(META_KEY_REMOTE_TOKEN)
     localStorage.removeItem(META_KEY_REMOTE_TOKEN)
     throw new Error('AUTH_INVALID')
   }
