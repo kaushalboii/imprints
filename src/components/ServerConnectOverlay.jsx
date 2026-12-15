@@ -116,44 +116,52 @@ export default function ServerConnectOverlay({
           </button>
         )}
 
-        <div style={{ width: 150, margin: '0 auto', opacity: 0.9 }}>
-          <HugeWord word="imprints" enter />
+        <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 4, opacity: 0.92 }}>
+          <HugeWord word="imprints" enter style={{ '--huge-height': '38px' }} />
         </div>
 
         <div>
           <h2 className="title6">
-            {mode === 'offline' ? 'InstaBox Server Offline' : 'Unlock Private Vault'}
+            {mode === 'offline' ? 'Private Server Offline' : 'Unlock Private Vault'}
           </h2>
           <p className="caption" style={{ color: 'var(--neutral-content-support)', marginTop: 6, lineHeight: 1.45 }}>
             {subtitle ||
               (mode === 'offline'
-                ? 'Your private memories are safe on /data/imprints-vault. Wake your InstaBox server or view the sample gallery.'
-                : 'Enter your vault password to sync your private memories from InstaBox.')}
+                ? 'Your private memories remain safely stored on your server. Wake the server or view the sample gallery.'
+                : 'Enter your vault password to unlock and sync your private memories.')}
           </p>
         </div>
 
         {mode === 'offline' && (
-          <div style={{ display: 'flex', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <ButtonCustom
               type="button"
               variant="primary"
-              size="m"
+              size="s"
+              style={{ '--button-custom-height': 'var(--core-40)' }}
               disabled={busy}
               label={busy ? 'Waking...' : 'Wake & Retry'}
               onClick={handleRetry}
             />
             {onUseSamples && (
-              <button type="button" className="imprints-pill-btn" onClick={onUseSamples} disabled={busy}>
-                View Samples
-              </button>
+              <ButtonCustom
+                type="button"
+                variant="outline"
+                size="s"
+                style={{ '--button-custom-height': 'var(--core-40)', '--button-custom-surface': 'var(--neutral-surface-main)' }}
+                disabled={busy}
+                label="View Samples"
+                onClick={onUseSamples}
+              />
             )}
-            <button
+            <ButtonCustom
               type="button"
-              className="imprints-pill-btn"
+              variant="outline"
+              size="s"
+              style={{ '--button-custom-height': 'var(--core-40)', '--button-custom-surface': 'var(--neutral-surface-main)' }}
+              label={showAdvanced ? 'Hide Settings' : 'Auto-Wake Key'}
               onClick={() => setShowAdvanced((v) => !v)}
-            >
-              {showAdvanced ? 'Hide Settings' : 'Auto-Wake Key'}
-            </button>
+            />
           </div>
         )}
 
@@ -223,18 +231,25 @@ export default function ServerConnectOverlay({
               </>
             )}
 
-            <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 10, marginTop: 6, flexWrap: 'wrap' }}>
               <ButtonCustom
                 type="submit"
                 variant="primary"
-                size="m"
+                size="s"
+                style={{ '--button-custom-height': 'var(--core-40)' }}
                 disabled={busy || !password.trim()}
                 label={busy ? 'Unlocking...' : 'Unlock Vault'}
               />
               {onClose && (
-                <button type="button" className="imprints-pill-btn" onClick={onClose} disabled={busy}>
-                  Continue with Samples
-                </button>
+                <ButtonCustom
+                  type="button"
+                  variant="outline"
+                  size="s"
+                  style={{ '--button-custom-height': 'var(--core-40)', '--button-custom-surface': 'var(--neutral-surface-main)' }}
+                  disabled={busy}
+                  label="Continue with Samples"
+                  onClick={onClose}
+                />
               )}
             </div>
           </form>

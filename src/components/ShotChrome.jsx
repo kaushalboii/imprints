@@ -177,8 +177,8 @@ export default function ShotChrome({
                 </p>
                 <p className="body" style={{ color: 'var(--neutral-content-support)' }}>
                   {vaultUnlocked
-                    ? `Unlocked — syncing ${memoriesCount} ${memoriesCount === 1 ? 'memory' : 'memories'} directly with your InstaBox server (/data/imprints-vault).`
-                    : `Viewing ${memoriesCount} default sample memories. Enter your vault password to access your private InstaBox archive.`}
+                    ? `Unlocked — syncing ${memoriesCount} ${memoriesCount === 1 ? 'memory' : 'memories'} directly with your private server.`
+                    : `Viewing ${memoriesCount} default sample memories. Enter your vault password to access your private archive.`}
                 </p>
               </div>
 
@@ -268,10 +268,7 @@ export default function ShotChrome({
                 <div className="shot-about-item" style={{ '--about-index': 3 }}>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 420 }}>
                     <span className="caption" style={{ color: 'var(--neutral-content-support)' }}>
-                      InstaBox Server Storage (Auto-Wake & Auto-Sync)
-                    </span>
-                    <span className="caption" style={{ fontFamily: 'var(--font-mono)', opacity: 0.85, wordBreak: 'break-all' }}>
-                      {remoteCfg.url}
+                      Private Server Storage (Auto-Wake & Auto-Sync Active)
                     </span>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       <button
@@ -320,7 +317,15 @@ export default function ShotChrome({
                   <div className="shot-about-author-text">
                     <span className="label strong">M Kaushal Maran</span>
                     <span className="caption" style={{ opacity: 0.6 }}>
-                      Imprints · Private Vault
+                      Imprints · MIT License · Design inspired by{' '}
+                      <a
+                        href="https://nero.lorenzobocchi.com/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="shot-about-company"
+                      >
+                        Nero by Lorenzo Bocchi
+                      </a>
                     </span>
                   </div>
                 </div>

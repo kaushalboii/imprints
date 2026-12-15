@@ -12,6 +12,7 @@ const DB_FILE = path.join(DATA_DIR, 'memories.json')
 const TOKEN_FILE = path.join(DATA_DIR, '.vault-token')
 const PASSWORD_FILE = path.join(DATA_DIR, '.vault-password')
 const MAX_BODY_BYTES = Number(process.env.MAX_BODY_BYTES || 64 * 1024 * 1024)
+const SESSION_TTL_MS = Number(process.env.SESSION_TTL_MS || 6 * 60 * 60 * 1000)
 
 const DEFAULT_ORIGINS = [
   'https://kaushalboii.github.io',
@@ -152,11 +153,33 @@ function constantTimeEquals(aStr, bStr) {
   return crypto.timingSafeEqual(a, b)
 }
 
+function createSessionToken() {
+  const exp = (Date.now() + SESSION_TTL_MS).toString(36)
+  const nonce = crypto.randomBytes(8).toString('hex')
+  const payload = `${exp}.${nonce}`
+  const sig = crypto.createHmac('sha256', vaultToken).update(payload).digest('hex')
+  return `sess_${payload}.${sig}`
+}
+
+function verifySessionToken(token) {
+  if (!token || !token.startsWith('sess_') || !vaultToken) return false
+  const parts = token.slice(5).split('.')
+  if (parts.length !== 3) return false
+  const [expStr, nonce, sig] = parts
+  const exp = parseInt(expStr, 36)
+  if (!Number.isFinite(exp) || Date.now() > exp) return false
+  const expectedSig = crypto
+    .createHmac('sha256', vaultToken)
+    .update(`${expStr}.${nonce}`)
+    .digest('hex')
+  return constantTimeEquals(sig, expectedSig)
+}
+
 function isAuthorized(req) {
   const header = req.headers.authorization || ''
   if (!header.startsWith('Bearer ')) return false
   const supplied = header.slice(7).trim()
-  return constantTimeEquals(supplied, vaultToken)
+  return verifySessionToken(supplied) || constantTimeEquals(supplied, vaultToken)
 }
 
 function getClientIp(req) {
@@ -263,14 +286,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (req.method === 'GET' && pathname === '/health') {
-      const list = await readDb()
-      sendJson(res, 200, {
-        ok: true,
-        service: 'imprints-vault',
-        count: list.length,
-        storageDir: DATA_DIR,
-        hasPassword: Boolean(passwordRecord),
-      })
+      sendJson(res, 200, { ok: true })
       return
     }
 
@@ -301,7 +317,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       clearUnlockFails(ip)
-      sendJson(res, 200, { ok: true, token: vaultToken })
+      sendJson(res, 200, { ok: true, token: createSessionToken() })
       return
     }
 

@@ -1,4 +1,4 @@
-name: Deploy Imprints to GitHub Pages
+name: Deploy Imprints to GitHub Pages & Release
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -18,6 +18,11 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      zip_name: ${{ steps.meta.outputs.zip_name }}
+      zip_sha256: ${{ steps.meta.outputs.zip_sha256 }}
     steps:
       - name: Checkout repository (SHA-256 compatible)
         run: git clone --depth=1 --branch main "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" .
@@ -37,10 +42,29 @@ jobs:
       - name: Add .nojekyll for GitHub Pages
         run: touch dist/.nojekyll
 
+      - name: Package release archive & compute metadata
+        id: meta
+        run: |
+          VERSION="v1.0.${{ github.run_number }}"
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          ZIP_NAME="imprints-${VERSION}-dist.zip"
+          (cd dist && zip -r "../${ZIP_NAME}" .)
+          ZIP_SHA256="$(sha256sum "${ZIP_NAME}" | awk '{print $1}')"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "zip_name=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
+          echo "zip_sha256=${ZIP_SHA256}" >> "$GITHUB_OUTPUT"
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./dist
+
+      - name: Upload release zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle
+          path: ./${{ steps.meta.outputs.zip_name }}
 
   deploy:
     needs: build
@@ -52,3 +76,53 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (SHA-256 compatible)
+        run: git clone --depth=5 --branch main "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" .
+
+      - name: Download release zip artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: release-bundle
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ needs.build.outputs.version }}"
+          SHORT_SHA="${{ needs.build.outputs.short_sha }}"
+          ZIP_NAME="${{ needs.build.outputs.zip_name }}"
+          ZIP_SHA256="${{ needs.build.outputs.zip_sha256 }}"
+          COMMIT_MSG="$(git log -1 --pretty=%B)"
+
+          cat > release-notes.md <<EOF
+          # Imprints ${VERSION}
+
+          **Live Site**: https://kaushalboii.github.io/imprints/
+          **Commit**: \`${SHORT_SHA}\`
+
+          ### Latest Change
+          \`\`\`text
+          ${COMMIT_MSG}
+          \`\`\`
+
+          ### Highlights
+          - Three interactive spaces: **Flow** (WebGL2 Reel / Wall / Trail / Drift), **Grid** (multi-facet filters + mobile drawer), and **Map** (MapLibre GL 3D globe).
+          - Public 10-sample preview by default; password-gated private server vault unlock with \`scrypt\` verification, HMAC-signed session tokens, and automatic wake/sync.
+          - Production bundle built with \`sourcemap: false\` and minified assets.
+
+          ### Build Artifact
+          - File: \`${ZIP_NAME}\`
+          - SHA-256: \`${ZIP_SHA256}\`
+          EOF
+
+          gh release create "${VERSION}" "${ZIP_NAME}" \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "Imprints ${VERSION} (${SHORT_SHA})" \
+            --notes-file release-notes.md \
+            --latest

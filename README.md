@@ -7,15 +7,15 @@
 
   <p>
     <strong>Private Visual Archive &amp; Memories Vault by M Kaushal Maran</strong><br />
-    <em>100% local-first photo journal across three interactive spaces: 3D WebGL Flow, Filterable Editorial Grid, and 3D Globe Map.</em>
+    <em>Server-backed personal photo journal with public sample preview and password-gated private sync across three spatial modes: 3D WebGL Flow, Filterable Editorial Grid, and 3D Globe Map.</em>
   </p>
 
   <p>
     <a href="https://kaushalboii.github.io/imprints/">
       <img src="https://img.shields.io/badge/Live%20Vault-kaushalboii.github.io%2Fimprints-ed8008?style=for-the-badge&logo=githubpages&logoColor=ffffff" alt="Live Site on GitHub Pages" />
     </a>
-    <a href="https://github.com/kaushalboii/imprints/releases">
-      <img src="https://img.shields.io/badge/Release-v1.0.0-1a1a1b?style=for-the-badge&logo=github" alt="Latest Release v1.0.0" />
+    <a href="https://github.com/kaushalboii/imprints/releases/latest">
+      <img src="https://img.shields.io/badge/Latest-Release-1a1a1b?style=for-the-badge&logo=github" alt="Latest GitHub Release" />
     </a>
     <a href="LICENSE">
       <img src="https://img.shields.io/badge/License-MIT-00a16c?style=for-the-badge" alt="MIT License" />
@@ -28,32 +28,56 @@
 
 ---
 
-## Overview
+## Preview
 
-**Imprints** is a private, local-first photography and memory archive built for personal storytelling without external servers, tracking, or image CDNs. Drop your photos into the vault to automatically extract JPEG EXIF & GPS tags, generate quantized color palettes, attach private notes, and explore your memories across three distinct visual modes.
-
-On first visit, Imprints seeds 10 atmospheric canvas-generated film samples (which can be cleared or restored anytime from the drawer).
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <strong>3D WebGL Flow — Reel Mode</strong><br />
+      <img src="docs/readme/flow-reel.png" alt="Imprints 3D WebGL Flow Reel Mode" />
+    </td>
+    <td width="50%" align="center">
+      <strong>3D WebGL Flow — Trail Mode</strong><br />
+      <img src="docs/readme/flow-trail.png" alt="Imprints 3D WebGL Flow Trail Mode" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Filterable Editorial Grid</strong><br />
+      <img src="docs/readme/grid.png" alt="Imprints Editorial Grid and Multi-Facet Filters" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Memory Inspector &amp; Mini-Globe</strong><br />
+      <img src="docs/readme/viewer.png" alt="Imprints Memory Inspector with EXIF and Mini-Globe" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <strong>Interactive 3D Globe Map</strong><br />
+      <img src="docs/readme/map.png" alt="Imprints 3D Globe World Map" />
+    </td>
+    <td width="50%" align="center">
+      <strong>Password-Gated Private Vault Unlock</strong><br />
+      <img src="docs/readme/unlock.png" alt="Imprints Password Unlock Modal" />
+    </td>
+  </tr>
+</table>
 
 ---
 
 ## Features & Spaces
 
-### 1. Three Interactive Views
-- **Flow (`#/`)** — Custom WebGL2 renderer (`src/components/ShotFlow.jsx`) with smooth morphing transitions across four spatial layouts:
-  - **Reel**: Curved cylindrical spiral with velocity-reactive edge smear.
-  - **Wall**: Infinite drifting 3D parallax field.
-  - **Trail**: Lissajous curve flight path (`sampleCurve`) with focal magnification.
-  - **Drift**: Depth-sorted floating cloud.
-- **Grid (`#/grid`)** — Editorial 4-column responsive gallery (`src/components/ShotGrid.jsx`, `src/components/ShotCard.jsx`) with quantized 5-color pixelated canvas reveal placeholders, live rolling memory count, multi-facet filtering (**Camera**, **Lens**, **Year**, **Place**) with live match counts, disabled zero-match combinations, and a compact accordion filter drawer on mobile (`<= 480px`).
-- **Map (`#/map`)** — Offline-capable interactive **MapLibre GL** 3D globe (`src/components/ShotMap.jsx`, `src/components/MapView.jsx`) powered by bundled world landmass GeoJSON (`src/data/worldLand.js`), featuring glowing location pins and hover thumbnail previews.
+### 1. Three Interactive Spaces
+- **Flow (`#/`)** — Custom WebGL2 / GLSL ES 3.00 renderer (`src/components/ShotFlow.jsx`) with smooth morphing transitions across **Reel** (curved spiral with velocity smear), **Wall** (infinite parallax field), **Trail** (Lissajous curve flight path), and **Drift** (depth-sorted cloud).
+- **Grid (`#/grid`)** — Editorial 4-column responsive gallery (`src/components/ShotGrid.jsx`, `src/components/ShotCard.jsx`) with quantized 5-color pixelated canvas reveal placeholders, rolling memory counter, multi-facet filters (**Camera**, **Lens**, **Year**, **Place**) with live counts, disabled zero-match combinations, and a compact mobile accordion filter menu.
+- **Map (`#/map`)** — Offline-capable interactive **MapLibre GL** 3D globe (`src/components/ShotMap.jsx`, `src/components/MapView.jsx`) powered by bundled world landmass GeoJSON (`src/data/worldLand.js`), glowing memory pins, and hover thumbnail previews.
 
-### 2. Private Vault & Memory Inspector
-- **Local-First IndexedDB Storage (`src/services/memoryStore.js`)**: Stores images, thumbnails, palettes, and metadata strictly on-device.
-- **Drag-and-Drop Upload + EXIF Extraction (`src/components/UploadModal.jsx`, `src/utils/exifParser.js`, `src/utils/photoTools.js`)**: Zero-dependency binary TIFF/IFD0/ExifIFD/GPSInfo parser extracts capture date, camera, lens, focal length, aperture, shutter speed, ISO, GPS latitude/longitude, and altitude, while compressing WebP/JPEG variants and extracting a 5-color median-cut palette.
-- **FLIP Memory Viewer (`src/components/ShotViewer.jsx`)**: Smooth transform transition from Flow/Grid cards into full detail view with Prev/Next navigation, EXIF telemetry rows, circular 3D mini-globe pin, inline metadata & private note editing, and two-step delete confirmation.
-- **Backup & Portability**: One-click **Export JSON** and **Import JSON** vault backups inside the top-left **Imprints** drawer.
-- **Optional Passcode Lock (`src/components/VaultLockOverlay.jsx`)**: Optional 4+ character passcode using Web Crypto salted SHA-256 to lock the local vault UI on demand.
-- **Themes & Shortcuts**: Dark / Light theme switcher (`T`), About & Vault drawer (`I`), Quick Upload (`U`), Viewer navigation (`←` / `→`), and `Esc` to close overlays.
+### 2. Password-Gated Private Vault & Public Sample Mode
+- **Default Sample Preview**: Opening the site without unlocking displays 10 canvas-rendered sample memories across Flow, Grid, and Map — zero private data is exposed.
+- **Password Unlock From Any Device (`L`)**: Entering your vault password (`src/components/ServerConnectOverlay.jsx`) wakes your private backend if paused, verifies via salted `scrypt` + rate-limited `POST /api/unlock`, receives a short-lived **HMAC-SHA256 signed session token** stored in `sessionStorage` (cleared automatically on tab close or **Lock Vault**), and loads your private archive in memory.
+- **Drag-and-Drop Upload + EXIF Extraction (`src/components/UploadModal.jsx`, `src/utils/exifParser.js`, `src/utils/photoTools.js`)**: Zero-dependency binary JPEG EXIF/GPS parser extracts capture date, camera, lens, focal length, aperture, shutter speed, ISO, GPS coordinates, and elevation in browser memory while generating compressed WebP/JPEG variants and a 5-color median-cut palette.
+- **FLIP Memory Viewer (`src/components/ShotViewer.jsx`)**: Smooth transform transition with `← Prev` / `Next →` navigation, EXIF telemetry rows, circular 3D mini-globe pin, inline editing, and two-step delete confirmation.
+- **Themes & Shortcuts**: Dark / Light theme switch (`T`), About & Vault drawer (`I`), Upload / Unlock (`U` / `L`), Viewer navigation (`←` / `→`), and `Esc` to close overlays.
 
 ---
 
@@ -62,57 +86,11 @@ On first visit, Imprints seeds 10 atmospheric canvas-generated film samples (whi
 | Layer | Technology |
 | ----- | ---------- |
 | UI Framework | React 19 (`react`, `react-dom`) |
-| Build Tool | Vite 6 (`@vitejs/plugin-react`) |
+| Build Tool | Vite 6 (`@vitejs/plugin-react`, `sourcemap: false`, minified production bundle) |
 | 3D Canvas | Custom WebGL2 / GLSL ES 3.00 shaders |
-| Globe & Mini-Maps | MapLibre GL 5 (`maplibre-gl`) + local GeoJSON |
-| Persistence | Browser IndexedDB + `localStorage` + Web Crypto SHA-256 |
+| Globe & Mini-Maps | MapLibre GL 5 (`maplibre-gl`) + embedded GeoJSON |
+| Vault Backend | Zero-dependency Node.js server (`server/imprints-vault-server.mjs`), `scrypt` password auth, HMAC session tokens |
 | Typography | Self-hosted `GeistSans` & `GeistMono` (WOFF2) |
-
----
-
-## Project Structure
-
-```text
-imprints/
-├── .github/workflows/
-│   └── deploy.yml                # GitHub Pages CI/CD build & deploy workflow
-├── public/
-│   └── favicon.svg               # Imprints SVG icon & Apple touch icon
-├── src/
-│   ├── assets/fonts/             # GeistSans.woff2 & GeistMono.woff2
-│   ├── components/
-│   │   ├── ButtonCustom.jsx      # Gooey pill button with rolling label animation
-│   │   ├── Cover.jsx             # Initial reveal curtain & rolling percentage counter
-│   │   ├── HugeWord.jsx          # Vector wordmark renderer
-│   │   ├── MapView.jsx           # MapLibre GL 3D globe & marker preview wrapper
-│   │   ├── RollingNumber.jsx     # Rolling numeric counter
-│   │   ├── ShotCard.jsx          # Grid card with 5-color pixel dissolve reveal
-│   │   ├── ShotChrome.jsx        # Top bar, About/Vault drawer, view & theme switches
-│   │   ├── ShotFlow.jsx          # WebGL2 3D space (Reel, Wall, Trail, Drift)
-│   │   ├── ShotGrid.jsx          # Filterable gallery & mobile accordion filter menu
-│   │   ├── ShotMap.jsx           # Fullscreen globe view for geotagged memories
-│   │   ├── ShotViewer.jsx        # Fullscreen memory inspector, editor & mini-globe
-│   │   ├── UploadModal.jsx       # Multi-photo dropzone, EXIF preview & presets
-│   │   └── VaultLockOverlay.jsx  # Optional passcode lock screen
-│   ├── data/
-│   │   ├── wordmarks.json        # Vector glyph paths for Imprints wordmark
-│   │   └── worldLand.js          # Embedded GeoJSON landmass geometry
-│   ├── services/
-│   │   └── memoryStore.js        # IndexedDB vault, backup export/import & lock API
-│   ├── styles/
-│   │   └── nero.css              # Design tokens, dark/light themes & layout styles
-│   ├── utils/
-│   │   ├── exifParser.js         # Zero-dependency JPEG EXIF/GPS binary parser
-│   │   ├── formatters.js         # Date, DMS coordinate & filter helpers
-│   │   └── photoTools.js         # Median-cut palette extractor & seed canvas art
-│   ├── App.jsx
-│   └── main.jsx
-├── index.html
-├── vite.config.js
-├── LICENSE
-├── SECURITY.md
-└── README.md
-```
 
 ---
 
@@ -125,7 +103,7 @@ npm install
 npm run dev
 ```
 
-Build and preview the production bundle locally:
+Build and preview locally:
 
 ```bash
 npm run build
@@ -134,17 +112,22 @@ npm run preview
 
 ---
 
-## Deployment
+## Automated Deployment & Parallel Releases
 
-Pushing to `main` automatically runs [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml), builds `dist/` with `base: './'`, adds `.nojekyll`, and deploys to **GitHub Pages** at:
+Every push to `main` runs [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml), building the production bundle once and running two jobs **in parallel**:
+1. **`deploy`**: Publishes `dist/` to **GitHub Pages** (`https://kaushalboii.github.io/imprints/`).
+2. **`release`**: Creates a tagged GitHub Release (`v1.0.<run_number>`) marked as latest with changelog details, SHA-256 checksum, and attached `dist` zip archive.
 
-**https://kaushalboii.github.io/imprints/**
+---
 
-> **Note**: This repository uses Git's `sha256` object format (`extensions.objectformat = sha256`), so the workflow clones via `git clone --depth=1 --branch main` for full SHA-256 compatibility.
+## Design Inspiration & Credits
+
+- **Design Inspiration**: Visual layout grammar, spatial gallery interactions, and editorial typography pacing were inspired by [**Nero**](https://nero.lorenzobocchi.com/) by **Lorenzo Bocchi**.
+- **Author & Implementation**: Independently built and extended for private memories vaulting, EXIF/GPS parsing, canvas sample art, password-gated server sync, and WebGL2 state persistence by **M Kaushal Maran (CodeWithKaushal)**.
 
 ---
 
 ## Security, Rights & License
 
-- **Security Policy**: See [`SECURITY.md`](SECURITY.md) for privacy architecture details, passcode threat-model scope, and vulnerability reporting (`kaushalmaranm@gmail.com`).
-- **License & Rights**: Copyright © 2026 **M Kaushal Maran (CodeWithKaushal)**. All rights under the software license are governed by the **MIT License** — see [`LICENSE`](LICENSE) for full terms.
+- **Security Policy**: See [`SECURITY.md`](SECURITY.md) for privacy architecture, `scrypt` + HMAC session token details, and vulnerability reporting (`kaushalmaranm@gmail.com`).
+- **License & Rights**: Copyright © 2026 **M Kaushal Maran (CodeWithKaushal)**. Released under the [**MIT License**](LICENSE).

@@ -2,39 +2,35 @@
 
 ## Supported Versions
 
-**Imprints** is a local-first static web application built with React, Vite, WebGL2, and MapLibre GL, and deployed via GitHub Pages. Security fixes and dependency updates are maintained on the `main` branch.
+**Imprints** is a static React + Vite + WebGL2 + MapLibre GL frontend deployed on GitHub Pages, paired with an optional self-hosted Node.js private vault server. Security updates are maintained on the `main` branch and automatically released on every push.
 
 | Version / Branch | Supported | Deployment Target |
 | ---------------- | --------- | ----------------- |
-| `v1.0.x` / `main` | Yes | [kaushalboii.github.io/imprints](https://kaushalboii.github.io/imprints/) |
-| Older pre-release snapshots | No | — |
+| `main` (latest release) | Yes | [kaushalboii.github.io/imprints](https://kaushalboii.github.io/imprints/) |
+| Historical tags | No | — |
 
 ---
 
 ## Privacy & Security Architecture
 
-Imprints is designed as a **100% client-side, local-first private memories vault** with minimal external exposure:
-
-- **On-Device Storage (`IndexedDB` & `localStorage`)**: Uploaded photos, thumbnails, extracted palettes, and memory metadata are stored locally in the browser's IndexedDB (`imprints_private_vault`). Theme preferences and optional lock state remain in `localStorage`. No backend database or remote image hosting is used.
-- **Zero Telemetry or External CDNs**: No analytics trackers, third-party ad scripts, or external font/map-tile CDNs are loaded at runtime. Typography (`GeistSans`, `GeistMono` WOFF2) and the world landmass GeoJSON (`src/data/worldLand.js`) are bundled locally.
-- **Client-Side EXIF & GPS Parsing**: JPEG metadata (`DateTimeOriginal`, camera make/model, lens, exposure, GPS coordinates, and elevation) is parsed strictly in browser memory via [`src/utils/exifParser.js`](src/utils/exifParser.js) without uploading files to any server.
-- **Optional Passcode Lock Scope**: The optional 4+ character passcode lock in [`src/services/memoryStore.js`](src/services/memoryStore.js) uses salted SHA-256 (`crypto.subtle.digest`) to gate UI access on the local browser. It is an application-level privacy lock — it does **not** perform cryptographic encryption-at-rest of IndexedDB records or exported JSON vault backups (`Export JSON`). Treat exported JSON backups and shared browser profiles accordingly.
-- **Build & CI Least-Privilege**: The GitHub Pages deployment workflow ([`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)) restricts `GITHUB_TOKEN` permissions to `contents: read`, `pages: write`, and `id-token: write`.
+- **Zero Secrets in Public Repository or Bundle**: No vault passwords, master Bearer tokens, API keys, or private photos are ever committed to this repository or bundled into the client build. Production builds disable source maps (`sourcemap: false`) and strip `console` / `debugger` calls.
+- **Public Default Sample Mode**: By default on every new browser session, Imprints displays only the 10 built-in canvas-generated sample cards (`sessionStorage` holds active unlock state only until the tab closes or **Lock Vault** is clicked).
+- **Scrypt Password Verification & HMAC Session Tokens**:
+  - The self-hosted vault server (`server/imprints-vault-server.mjs`) stores passwords as salted `crypto.scryptSync` hashes (`0600` file permissions, timing-safe comparison via `crypto.timingSafeEqual`).
+  - `POST /api/unlock` is rate-limited per client IP against brute-force attempts and issues short-lived **HMAC-SHA256 signed session tokens** (6-hour TTL) — never transmitting the master server key to the browser.
+  - All `/api/*` and `/api/media/*` endpoints require valid Bearer token verification; unauthenticated `GET /health` returns only `{ ok: true }` with no internal paths or counts.
+- **Zero Telemetry or External CDNs**: No analytics trackers or external font/map-tile CDNs are used. Typography (`GeistSans`, `GeistMono` WOFF2) and world landmass GeoJSON (`src/data/worldLand.js`) are self-hosted.
+- **Client-Side EXIF Parsing**: JPEG EXIF/GPS metadata extraction runs locally in browser memory (`src/utils/exifParser.js`) prior to upload.
+- **Least-Privilege CI/CD**: `.github/workflows/deploy.yml` restricts workflow permissions strictly to `contents: write`, `pages: write`, and `id-token: write`.
 
 ---
 
 ## Reporting a Vulnerability
 
-If you identify a security vulnerability — such as an XSS vector in metadata/EXIF handling, a dependency CVE, or an unsafe workflow permission — please report it responsibly **before** opening a public issue:
+If you discover a security vulnerability — such as an authentication bypass, XSS vector, dependency CVE, or workflow misconfiguration — please report it responsibly **before** opening a public issue:
 
 - **Primary Contact**: [kaushalmaranm@gmail.com](mailto:kaushalmaranm@gmail.com)
 - **GitHub**: [@kaushalboii](https://github.com/kaushalboii)
-
-### What to Include
-
-1. A clear description of the vulnerability and affected files/dependencies.
-2. Reproduction steps or a minimal proof of concept.
-3. Suggested mitigation or patch details, if available.
 
 ### Response Timeline
 
@@ -42,17 +38,13 @@ If you identify a security vulnerability — such as an XSS vector in metadata/E
 | ----- | ---------- |
 | Initial acknowledgement | Within 48 hours |
 | Triage & severity assessment | Within 5 business days |
-| Fix, release tag & Pages redeploy | Prioritized upon verification |
+| Fix, automated release & Pages redeploy | Prioritized upon verification |
 
 ---
 
-## Dependency & Build Hygiene
-
-Before cutting a release or merging dependency updates, verify:
+## Dependency Hygiene
 
 ```bash
 npm audit
 npm run build
 ```
-
-Pull requests that introduce unnecessary runtime dependencies, external telemetry, or elevated GitHub Actions permissions will not be accepted.
