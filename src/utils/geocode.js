@@ -59,6 +59,115 @@ const BUILTIN_PLACES = {
 }
 
 const geocodeCache = new Map()
+const reverseCache = new Map()
+const reversePending = new Map()
+
+function buildCleanPlace(parts) {
+  const seen = new Set()
+  const out = []
+  for (const raw of parts) {
+    const val = String(raw || '').trim()
+    if (!val) continue
+    const key = val.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(val)
+    if (out.length >= 2) break
+  }
+  return out.join(', ')
+}
+
+export async function reverseGeocode(lat, lng) {
+  const nLat = Number(lat)
+  const nLng = Number(lng)
+  if (
+    !Number.isFinite(nLat) ||
+    !Number.isFinite(nLng) ||
+    Math.abs(nLat) > 90 ||
+    Math.abs(nLng) > 180 ||
+    (nLat === 0 && nLng === 0)
+  ) {
+    return null
+  }
+
+  const key = `${nLat.toFixed(4)},${nLng.toFixed(4)}`
+  if (reverseCache.has(key)) return reverseCache.get(key)
+  if (reversePending.has(key)) return reversePending.get(key)
+
+  const task = (async () => {
+    // 1. Primary: OpenStreetMap Nominatim (zoom=16 gives exact neighbourhood/landmark + city)
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(nLat)}&lon=${encodeURIComponent(nLng)}&addressdetails=1&zoom=16`
+      const res = await fetch(url, { headers: { Accept: 'application/json' } })
+      if (res.ok) {
+        const data = await res.json()
+        const addr = data?.address || {}
+        const specific =
+          addr.tourism ||
+          addr.natural ||
+          addr.park ||
+          addr.attraction ||
+          addr.neighbourhood ||
+          addr.suburb ||
+          addr.quarter ||
+          addr.residential ||
+          addr.village ||
+          addr.hamlet ||
+          ''
+        const city =
+          addr.city ||
+          addr.town ||
+          addr.municipality ||
+          addr.city_district ||
+          addr.county ||
+          addr.state_district ||
+          addr.state ||
+          ''
+        const landmark =
+          data?.name &&
+          data.name !== addr.road &&
+          data.name !== addr.country &&
+          !specific
+            ? data.name
+            : ''
+        const place = buildCleanPlace([specific || landmark, city]) || addr.state || ''
+        const country = addr.country || ''
+        if (place || country) {
+          const resolved = { place, country, lat: nLat, lng: nLng }
+          reverseCache.set(key, resolved)
+          return resolved
+        }
+      }
+    } catch {
+      // Fall through to secondary reverse geocoder
+    }
+
+    // 2. Fallback: BigDataCloud free client-side reverse geocode (handles burst uploads reliably)
+    try {
+      const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(nLat)}&longitude=${encodeURIComponent(nLng)}&localityLanguage=en`
+      const res = await fetch(url, { headers: { Accept: 'application/json' } })
+      if (res.ok) {
+        const data = await res.json()
+        const place = buildCleanPlace([data?.locality, data?.city || data?.principalSubdivision])
+        const country = data?.countryName || ''
+        if (place || country) {
+          const resolved = { place, country, lat: nLat, lng: nLng }
+          reverseCache.set(key, resolved)
+          return resolved
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    return null
+  })().finally(() => {
+    reversePending.delete(key)
+  })
+
+  reversePending.set(key, task)
+  return task
+}
 
 export async function geocodePlaceName(placeQuery, countryHint = '') {
   const cleanPlace = String(placeQuery || '').trim()

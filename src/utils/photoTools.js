@@ -1,4 +1,5 @@
 import { extractExifFromFile } from './exifParser'
+import { geocodePlaceName, reverseGeocode } from './geocode'
 
 /**
  * Median-cut 5-color quantized palette extractor (matches Nero's pixelated preview shader/canvas).
@@ -96,22 +97,53 @@ function canvasToDataUrl(img, maxDim, quality = 0.88) {
   }
 }
 
-export async function prepareUploadedMemory(file) {
-  const [exif, rawUrl] = await Promise.all([
-    extractExifFromFile(file),
-    new Promise((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(reader.result)
-      reader.onerror = reject
-      reader.readAsDataURL(file)
-    }),
-  ])
+async function decodeImageFile(file) {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bmp = await createImageBitmap(file)
+      return { source: bmp, cleanup: () => bmp?.close?.() }
+    } catch {
+      // Fallback to object URL below
+    }
+  }
+  const objectUrl = URL.createObjectURL(file)
+  try {
+    const img = await loadImageElement(objectUrl)
+    return { source: img, cleanup: () => URL.revokeObjectURL(objectUrl) }
+  } catch (err) {
+    URL.revokeObjectURL(objectUrl)
+    throw err
+  }
+}
 
-  const img = await loadImageElement(rawUrl)
-  const full = canvasToDataUrl(img, 2000, 0.9)
-  const thumb = canvasToDataUrl(img, 640, 0.82)
+export async function prepareUploadedMemory(file) {
+  const [exif, decoded] = await Promise.all([extractExifFromFile(file), decodeImageFile(file)])
+
+  const locationPromise =
+    exif.latitude != null && exif.longitude != null
+      ? reverseGeocode(exif.latitude, exif.longitude).catch(() => null)
+      : exif.place
+        ? geocodePlaceName(exif.place, exif.country).catch(() => null)
+        : Promise.resolve(null)
+
+  let full
+  let thumb
+  try {
+    full = canvasToDataUrl(decoded.source, 2000, 0.9)
+    // Downsample thumbnail from the already-resized 2000px canvas instead of the raw camera image
+    thumb = canvasToDataUrl(full.canvas, 640, 0.82)
+  } finally {
+    decoded.cleanup?.()
+  }
+
+  const geo = await locationPromise
   const palette = extractMedianPalette(thumb.canvas, 5)
   const baseTitle = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim()
+
+  const place = exif.place || geo?.place || ''
+  const country = exif.country || geo?.country || ''
+  const latitude = exif.latitude ?? geo?.lat ?? null
+  const longitude = exif.longitude ?? geo?.lng ?? null
 
   return {
     id: `mem_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
@@ -122,8 +154,8 @@ export async function prepareUploadedMemory(file) {
     palette,
     title: baseTitle || 'Untitled Memory',
     note: '',
-    place: '',
-    country: '',
+    place,
+    country,
     takenOn: exif.takenOn,
     camera: exif.camera || '',
     lens: exif.lens || '',
@@ -131,8 +163,8 @@ export async function prepareUploadedMemory(file) {
     aperture: exif.aperture || '',
     speed: exif.speed || '',
     iso: exif.iso || '',
-    latitude: exif.latitude,
-    longitude: exif.longitude,
+    latitude,
+    longitude,
     altitude: exif.altitude,
     visibility: 'private',
     isSample: false,

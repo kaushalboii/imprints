@@ -139,10 +139,18 @@ export default function ShotViewer({
         })
         .catch(() => {})
     }
+    const idx = shots.findIndex((s) => s.id === shot?.id)
+    if (idx >= 0) {
+      for (const neighbor of [shots[idx + 1], shots[idx - 1]]) {
+        if (neighbor?.imagePath) {
+          loadFullMediaBitmap(neighbor).catch(() => {})
+        }
+      }
+    }
     return () => {
       active = false
     }
-  }, [shot])
+  }, [shot, shots])
 
   useEffect(() => {
     setDraft({

@@ -223,11 +223,13 @@ export async function wakeRemoteServer({ url, instaboxApiKey, machineId, onStatu
   }
 }
 
-async function remoteFetch(reqPath, options = {}, overrideCfg = null) {
+async function remoteFetch(reqPath, options = {}, overrideCfg = null, { maxRetries } = {}) {
   const cfg = overrideCfg || getRemoteVaultConfig()
   const baseUrl = cfg.url.replace(/\/+$/, '')
   const target = `${baseUrl}${reqPath}`
-  const retryDelays = [1500, 3000, 5000]
+  const defaultDelays = [1500, 3000, 5000]
+  const retryDelays =
+    typeof maxRetries === 'number' ? defaultDelays.slice(0, Math.max(0, maxRetries)) : defaultDelays
 
   for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
     try {
@@ -282,7 +284,7 @@ async function fetchMediaBlob(mediaPath, overrideCfg = null) {
     if (buf.byteLength <= 28) throw new Error('Invalid encrypted media payload')
     const key = await getSessionAesKey(cfg.mediaKey)
     const iv = new Uint8Array(buf, 0, 12)
-    const cipherAndTag = buf.slice(12)
+    const cipherAndTag = new Uint8Array(buf, 12)
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipherAndTag)
     return new Blob([plain])
   }
@@ -317,34 +319,39 @@ async function fetchMediaDataUrl(mediaPath) {
 
 async function hydrateServerMemories(rawList, onStatus) {
   const list = Array.isArray(rawList) ? rawList : []
-  const hydrated = new Array(list.length)
-  const batchSize = 6
+  if (!list.length) return []
 
-  for (let start = 0; start < list.length; start += batchSize) {
-    const slice = list.slice(start, start + batchSize)
-    await Promise.all(
-      slice.map(async (item, idx) => {
-        const thumbPath = item.thumbPath || item.imagePath
-        let thumbBitmap = null
-        try {
-          thumbBitmap = await fetchMediaBitmap(thumbPath)
-        } catch (err) {
-          console.warn('Failed loading thumbnail for', item.id, err)
-        }
-        hydrated[start + idx] = {
-          ...item,
-          thumbBitmap,
-          thumbUrl: '',
-          url: '',
-        }
-      }),
-    )
-    if (onStatus && list.length > batchSize) {
-      const done = Math.min(list.length, start + batchSize)
-      onStatus(`Loading ${done} / ${list.length} memories from server...`)
+  const hydrated = new Array(list.length)
+  const concurrency = Math.min(12, list.length)
+  let nextIdx = 0
+  let completed = 0
+
+  const worker = async () => {
+    while (true) {
+      const idx = nextIdx++
+      if (idx >= list.length) break
+      const item = list[idx]
+      const thumbPath = item.thumbPath || item.imagePath
+      let thumbBitmap = null
+      try {
+        thumbBitmap = await fetchMediaBitmap(thumbPath)
+      } catch (err) {
+        console.warn('Failed loading thumbnail for', item.id, err)
+      }
+      hydrated[idx] = {
+        ...item,
+        thumbBitmap,
+        thumbUrl: '',
+        url: '',
+      }
+      completed += 1
+      if (onStatus && list.length > concurrency && (completed % 6 === 0 || completed === list.length)) {
+        onStatus(`Loading ${completed} / ${list.length} memories from server...`)
+      }
     }
   }
 
+  await Promise.all(Array.from({ length: concurrency }, worker))
   return hydrated.filter(Boolean).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
 }
 
@@ -369,32 +376,47 @@ export async function unlockServerVault({ username, password, url, instaboxApiKe
   if (!cleanUser) throw new Error('Username is required')
   if (!cleanPw) throw new Error('Password is required')
 
-  await wakeRemoteServer({
-    url: cfg.url,
-    instaboxApiKey: cfg.instaboxApiKey,
-    machineId: cfg.machineId,
-    onStatus,
-  })
+  const unlockReqInit = {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: cleanUser, password: cleanPw, includeMemories: true }),
+  }
 
   onStatus?.('Verifying credentials...')
-  const unlockRes = await remoteFetch(
-    '/api/unlock',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: cleanUser, password: cleanPw }),
-    },
-    { ...cfg, token: '' },
-  )
+  let unlockRes = null
+  let needsWake = false
+  try {
+    unlockRes = await remoteFetch('/api/unlock', unlockReqInit, { ...cfg, token: '' }, { maxRetries: 0 })
+    if ([502, 503, 504].includes(unlockRes.status)) {
+      needsWake = true
+    }
+  } catch {
+    needsWake = true
+  }
+
+  if (needsWake) {
+    await wakeRemoteServer({
+      url: cfg.url,
+      instaboxApiKey: cfg.instaboxApiKey,
+      machineId: cfg.machineId,
+      onStatus,
+    })
+    onStatus?.('Verifying credentials...')
+    unlockRes = await remoteFetch('/api/unlock', unlockReqInit, { ...cfg, token: '' })
+  }
 
   let sessionToken = ''
   let mediaKey = ''
   let space = cleanUser
+  let inlineMemories = null
   if (unlockRes.ok) {
     const data = await unlockRes.json()
     sessionToken = String(data?.token || '').trim()
     mediaKey = String(data?.mediaKey || '').trim()
     space = String(data?.sub || cleanUser).trim()
+    if (Array.isArray(data?.memories)) {
+      inlineMemories = data.memories
+    }
   } else {
     let errMsg = `Unlock failed (HTTP ${unlockRes.status})`
     try {
@@ -414,7 +436,11 @@ export async function unlockServerVault({ username, password, url, instaboxApiKe
   sessionStorage.setItem(META_KEY_REMOTE_SPACE, space)
   sessionStorage.setItem(META_KEY_MEDIA_KEY, mediaKey)
   clearSessionMediaCache()
-  return listMemories({ onStatus })
+  if (inlineMemories) {
+    onStatus?.('Loading memories...')
+    return hydrateServerMemories(inlineMemories, onStatus)
+  }
+  return listMemories({ onStatus, skipWake: true })
 }
 
 export async function requestVaultAccess({ name, contact, desiredUsername, reason, onStatus }) {
@@ -490,17 +516,33 @@ export async function requestVaultAccess({ name, contact, desiredUsername, reaso
 
 // --- Repository API ---
 
-export async function listMemories({ onStatus } = {}) {
+export async function listMemories({ onStatus, skipWake = false } = {}) {
   purgeLocalIndexedDb()
   const cfg = getRemoteVaultConfig()
   if (!cfg.unlocked) {
     return listSampleMemories()
   }
 
-  await wakeRemoteServer({ onStatus })
   onStatus?.('Syncing memories from InstaBox...')
+  let res = null
+  let needsWake = false
+  try {
+    res = await remoteFetch('/api/memories', {}, null, { maxRetries: 0 })
+    if ([502, 503, 504].includes(res.status)) {
+      needsWake = true
+    }
+  } catch {
+    needsWake = true
+  }
 
-  const res = await remoteFetch('/api/memories')
+  if (needsWake && !skipWake) {
+    await wakeRemoteServer({ onStatus })
+    onStatus?.('Syncing memories from InstaBox...')
+    res = await remoteFetch('/api/memories')
+  } else if (needsWake) {
+    res = await remoteFetch('/api/memories')
+  }
+
   if (res.status === 401) {
     sessionStorage.removeItem(META_KEY_REMOTE_TOKEN)
     sessionStorage.removeItem(META_KEY_REMOTE_SPACE)

@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import tls from 'node:tls'
+import zlib from 'node:zlib'
 
 const PORT = Number(process.env.PORT || 4545)
 const HOST = process.env.HOST || '0.0.0.0'
@@ -64,6 +65,20 @@ function verifyPasswordScrypt(password, record) {
   return crypto.timingSafeEqual(derived, expected)
 }
 
+function verifyPasswordScryptAsync(password, record) {
+  if (!record?.salt || !record?.hash) return Promise.resolve(false)
+  const expected = Buffer.from(record.hash, 'hex')
+  return new Promise((resolve) => {
+    crypto.scrypt(String(password), record.salt, 64, (err, derived) => {
+      if (err || !derived || derived.length !== expected.length) {
+        resolve(false)
+        return
+      }
+      resolve(crypto.timingSafeEqual(derived, expected))
+    })
+  })
+}
+
 function safeUsername(raw) {
   return String(raw || '')
     .trim()
@@ -90,12 +105,17 @@ function getSpacePaths(sub) {
   }
 }
 
+const dbMemoryCache = new Map()
+const spaceReadyCache = new Set()
+
 async function ensureSpace(sub) {
+  if (spaceReadyCache.has(sub)) return
   const { imagesDir, dbFile } = getSpacePaths(sub)
   await fsp.mkdir(imagesDir, { recursive: true })
   if (!fs.existsSync(dbFile)) {
     await fsp.writeFile(dbFile, JSON.stringify({ memories: [] }, null, 2), 'utf8')
   }
+  spaceReadyCache.add(sub)
 }
 
 async function readUsers() {
@@ -157,14 +177,21 @@ async function ensureStorage() {
 }
 
 async function readDb(sub) {
+  if (dbMemoryCache.has(sub)) {
+    return [...dbMemoryCache.get(sub)]
+  }
   try {
     const { dbFile } = getSpacePaths(sub)
-    if (!fs.existsSync(dbFile)) return []
+    if (!fs.existsSync(dbFile)) {
+      dbMemoryCache.set(sub, [])
+      return []
+    }
     const raw = await fsp.readFile(dbFile, 'utf8')
     const parsed = JSON.parse(raw)
     const list = Array.isArray(parsed?.memories) ? parsed.memories : []
     list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-    return list
+    dbMemoryCache.set(sub, list)
+    return [...list]
   } catch {
     return []
   }
@@ -180,7 +207,8 @@ function writeDb(sub, memories) {
     const tmp = `${dbFile}.${process.pid}.${Date.now()}.tmp`
     await fsp.writeFile(tmp, JSON.stringify({ memories: sorted }, null, 2), 'utf8')
     await fsp.rename(tmp, dbFile)
-    return sorted
+    dbMemoryCache.set(sub, sorted)
+    return [...sorted]
   })
   spaceWriteLocks.set(
     sub,
@@ -343,10 +371,32 @@ function applyCors(req, res) {
   res.setHeader('X-Frame-Options', 'DENY')
 }
 
-function sendJson(res, status, payload) {
-  const body = JSON.stringify(payload)
+function sendJson(res, status, payload, req = null) {
+  const body = Buffer.from(JSON.stringify(payload), 'utf8')
+  const acceptEnc = String(req?.headers?.['accept-encoding'] || '')
+  if (body.length >= 1024 && /\bgzip\b/i.test(acceptEnc)) {
+    zlib.gzip(body, (err, zipped) => {
+      if (err) {
+        res.writeHead(status, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        })
+        res.end(body)
+        return
+      }
+      res.writeHead(status, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Encoding': 'gzip',
+        'Content-Length': zipped.length,
+        'Cache-Control': 'no-store',
+      })
+      res.end(zipped)
+    })
+    return
+  }
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': body.length,
     'Cache-Control': 'no-store',
   })
   res.end(body)
@@ -675,9 +725,11 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
+      const includeMemories = Boolean(body?.includeMemories)
+
       // Owner login (kaushal or kaushalboii)
       if (OWNER_USERNAMES.has(rawUser)) {
-        const matchesPassword = passwordRecord && verifyPasswordScrypt(supplied, passwordRecord)
+        const matchesPassword = passwordRecord && (await verifyPasswordScryptAsync(supplied, passwordRecord))
         if (!matchesPassword) {
           bumpRateLimit(unlockAttempts, ip, UNLOCK_WINDOW_MS)
           sendJson(res, 401, {
@@ -689,7 +741,13 @@ const server = http.createServer(async (req, res) => {
         }
         unlockAttempts.delete(ip)
         const sess = createSession('owner')
-        sendJson(res, 200, { ok: true, sub: rawUser, token: sess.token, mediaKey: sess.mediaKey })
+        const memories = includeMemories ? await readDb('owner') : undefined
+        sendJson(
+          res,
+          200,
+          { ok: true, sub: rawUser, token: sess.token, mediaKey: sess.mediaKey, memories },
+          req,
+        )
         return
       }
 
@@ -697,7 +755,7 @@ const server = http.createServer(async (req, res) => {
       const cleanUser = safeUsername(rawUser)
       const users = await readUsers()
       const userRec = users[cleanUser]
-      if (!userRec || !verifyPasswordScrypt(supplied, userRec)) {
+      if (!userRec || !(await verifyPasswordScryptAsync(supplied, userRec))) {
         bumpRateLimit(unlockAttempts, ip, UNLOCK_WINDOW_MS)
         sendJson(res, 401, { error: 'Invalid username or password' })
         return
@@ -706,7 +764,8 @@ const server = http.createServer(async (req, res) => {
       const sub = `user:${cleanUser}`
       await ensureSpace(sub)
       const sess = createSession(sub)
-      sendJson(res, 200, { ok: true, sub, token: sess.token, mediaKey: sess.mediaKey })
+      const memories = includeMemories ? await readDb(sub) : undefined
+      sendJson(res, 200, { ok: true, sub, token: sess.token, mediaKey: sess.mediaKey, memories }, req)
       return
     }
 
@@ -732,7 +791,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && pathname === '/api/memories') {
       const memories = await readDb(sub)
-      sendJson(res, 200, { memories, space: sub })
+      sendJson(res, 200, { memories, space: sub }, req)
       return
     }
 
@@ -882,6 +941,9 @@ const server = http.createServer(async (req, res) => {
     sendJson(res, 500, { error: err?.message || 'Internal server error' })
   }
 })
+
+server.keepAliveTimeout = 65000
+server.headersTimeout = 66000
 
 ensureStorage()
   .then(() => {

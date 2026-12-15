@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { prepareUploadedMemory } from '../utils/photoTools'
-import { geocodePlaceName } from '../utils/geocode'
+import { geocodePlaceName, reverseGeocode } from '../utils/geocode'
 import ButtonCustom from './ButtonCustom'
 
 const LOCATION_PRESETS = [
@@ -56,6 +56,18 @@ export default function UploadModal({ onClose, onSave }) {
         }),
       )
       setItems((prev) => [...prev, ...prepared])
+      setPinHints((prev) => {
+        const next = { ...prev }
+        for (const it of prepared) {
+          if (it.latitude != null && it.longitude != null) {
+            const locLabel = [it.place, it.country].filter(Boolean).join(', ')
+            next[it.id] = locLabel
+              ? `Extracted from photo: ${locLabel} (${it.latitude}, ${it.longitude})`
+              : `Extracted GPS from photo: ${it.latitude}, ${it.longitude}`
+          }
+        }
+        return next
+      })
     } catch (err) {
       console.error(err)
       setError('Could not process one or more images.')
@@ -123,8 +135,15 @@ export default function UploadModal({ onClose, onSave }) {
               if (!cleanItem.country) cleanItem.country = geo.country
             }
           }
-          const latNum = latStr === '' ? null : Number(latStr)
-          const lngNum = lngStr === '' ? null : Number(lngStr)
+          let latNum = latStr === '' ? null : Number(latStr)
+          let lngNum = lngStr === '' ? null : Number(lngStr)
+          if (Number.isFinite(latNum) && Number.isFinite(lngNum) && !cleanItem.place?.trim()) {
+            const rev = await reverseGeocode(latNum, lngNum)
+            if (rev) {
+              cleanItem.place = rev.place || cleanItem.place
+              cleanItem.country = cleanItem.country || rev.country || ''
+            }
+          }
           return {
             ...cleanItem,
             latitude: Number.isFinite(latNum) ? latNum : null,
