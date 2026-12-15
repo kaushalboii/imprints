@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatCoords, formatShotDateFull, hasCoords } from '../utils/formatters'
+import { geocodePlaceName } from '../utils/geocode'
 import { loadFullMediaUrl } from '../services/memoryStore'
 import MapView from './MapView'
 
@@ -120,9 +121,11 @@ export default function ShotViewer({
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [imageLoaded, setImageLoaded] = useState(false)
   const [fullSrc, setFullSrc] = useState(shot?.url || '')
+  const [pinHint, setPinHint] = useState('')
   const [draft, setDraft] = useState({})
   const [targetRect, setTargetRect] = useState(() => computeTargetPhotoRect(shot))
   const photoWrapRef = useRef(null)
+  const geocodeTimerRef = useRef(null)
 
   useEffect(() => {
     let active = true
@@ -161,6 +164,7 @@ export default function ShotViewer({
     setEditing(false)
     setConfirmDelete(false)
     setImageLoaded(false)
+    setPinHint('')
     setTargetRect(computeTargetPhotoRect(shot))
   }, [shot])
 
@@ -231,10 +235,38 @@ export default function ShotViewer({
     shot.iso ? `ISO ${shot.iso}` : null,
   ].filter(Boolean)
 
-  const handleSaveEdit = (e) => {
+  const scheduleEditGeocode = (placeVal, countryVal) => {
+    if (geocodeTimerRef.current) clearTimeout(geocodeTimerRef.current)
+    if (!placeVal || placeVal.trim().length < 2) return
+    geocodeTimerRef.current = setTimeout(async () => {
+      const geo = await geocodePlaceName(placeVal, countryVal)
+      if (!geo) return
+      setDraft((prev) => {
+        if ((prev.place || '').trim().toLowerCase() !== placeVal.trim().toLowerCase()) return prev
+        return {
+          ...prev,
+          country: prev.country || geo.country,
+          latitude: geo.lat,
+          longitude: geo.lng,
+        }
+      })
+      setPinHint(`Auto-pinned: ${geo.place}${geo.country ? `, ${geo.country}` : ''} (${geo.lat}, ${geo.lng})`)
+    }, 520)
+  }
+
+  const handleSaveEdit = async (e) => {
     e.preventDefault()
-    const latStr = String(draft.latitude ?? '').trim()
-    const lngStr = String(draft.longitude ?? '').trim()
+    let latStr = String(draft.latitude ?? '').trim()
+    let lngStr = String(draft.longitude ?? '').trim()
+    let nextCountry = draft.country.trim()
+    if ((!latStr || !lngStr) && draft.place.trim().length >= 2) {
+      const geo = await geocodePlaceName(draft.place, nextCountry)
+      if (geo) {
+        latStr = String(geo.lat)
+        lngStr = String(geo.lng)
+        if (!nextCountry) nextCountry = geo.country
+      }
+    }
     const altStr = String(draft.altitude ?? '').trim()
     const latNum = latStr === '' ? null : Number(latStr)
     const lngNum = lngStr === '' ? null : Number(lngStr)
@@ -242,7 +274,7 @@ export default function ShotViewer({
     onUpdateShot?.(shot.id, {
       title: draft.title.trim() || 'Untitled Memory',
       place: draft.place.trim(),
-      country: draft.country.trim(),
+      country: nextCountry,
       takenOn: draft.takenOn,
       camera: draft.camera.trim(),
       lens: draft.lens.trim(),
@@ -324,11 +356,15 @@ export default function ShotViewer({
               />
             </div>
             <div className="imprints-field">
-              <label>Place / City</label>
+              <label>Place / City (auto-pins GPS)</label>
               <input
                 className="imprints-input"
                 value={draft.place}
-                onChange={(e) => setDraft({ ...draft, place: e.target.value })}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setDraft({ ...draft, place: val })
+                  scheduleEditGeocode(val, draft.country)
+                }}
               />
             </div>
             <div className="imprints-field">
@@ -421,6 +457,11 @@ export default function ShotViewer({
                   onChange={(e) => setDraft({ ...draft, longitude: e.target.value })}
                 />
               </div>
+              {pinHint && (
+                <span className="caption" style={{ color: 'var(--neutral-content-support)', marginTop: 2 }}>
+                  {pinHint}
+                </span>
+              )}
             </div>
             <div className="imprints-field imprints-field-full">
               <label>Private Note</label>

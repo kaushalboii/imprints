@@ -238,6 +238,7 @@ export default function App() {
         modalOpen={Boolean(selected?.shot) || uploadOpen || Boolean(unlockModal)}
         onOpenUpload={handleOpenUpload}
         onOpenUnlock={() => openUnlockPrompt()}
+        onOpenRequestAccess={() => setUnlockModal({ mode: 'request', error: '' })}
         onLockVault={handleLockVault}
         onClearSamples={handleClearSamples}
         onRestoreSamples={handleRestoreSamples}

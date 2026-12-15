@@ -7,18 +7,21 @@ import crypto from 'node:crypto'
 const PORT = Number(process.env.PORT || 4545)
 const HOST = process.env.HOST || '0.0.0.0'
 const DATA_DIR = path.resolve(process.env.DATA_DIR || '/data/imprints-vault')
-const IMAGES_DIR = path.join(DATA_DIR, 'images')
-const DB_FILE = path.join(DATA_DIR, 'memories.json')
 const TOKEN_FILE = path.join(DATA_DIR, '.vault-token')
 const PASSWORD_FILE = path.join(DATA_DIR, '.vault-password')
+const USERS_FILE = path.join(DATA_DIR, 'users.json')
+const ACCESS_REQUESTS_FILE = path.join(DATA_DIR, 'access-requests.json')
 const MAX_BODY_BYTES = Number(process.env.MAX_BODY_BYTES || 64 * 1024 * 1024)
 const SESSION_TTL_MS = Number(process.env.SESSION_TTL_MS || 6 * 60 * 60 * 1000)
+const GITHUB_REPO = process.env.GITHUB_NOTIFY_REPO || 'kaushalboii/imprints'
+const GITHUB_NOTIFY_TOKEN = (process.env.GITHUB_NOTIFY_TOKEN || '').trim()
 
 const DEFAULT_ORIGINS = [
   'https://kaushalboii.github.io',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
   'http://127.0.0.1:5175',
+  'http://127.0.0.1:4177',
 ]
 
 const ALLOWED_ORIGINS = new Set(
@@ -31,10 +34,13 @@ const ALLOWED_ORIGINS = new Set(
 let vaultToken = (process.env.VAULT_TOKEN || '').trim()
 let passwordRecord = null // { salt, hash }
 
-// Simple per-IP brute-force protection for /api/unlock
 const unlockAttempts = new Map()
 const MAX_UNLOCK_FAILS = 8
 const UNLOCK_WINDOW_MS = 60 * 1000
+
+const reqRateMap = new Map()
+const MAX_ACCESS_REQS = 5
+const ACCESS_REQ_WINDOW_MS = 10 * 60 * 1000
 
 function hashPasswordScrypt(password, saltHex = crypto.randomBytes(16).toString('hex')) {
   const hash = crypto.scryptSync(String(password), saltHex, 64).toString('hex')
@@ -49,10 +55,72 @@ function verifyPasswordScrypt(password, record) {
   return crypto.timingSafeEqual(derived, expected)
 }
 
+function safeUsername(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '')
+    .slice(0, 32)
+}
+
+function getSpacePaths(sub) {
+  if (!sub || sub === 'owner') {
+    return {
+      root: DATA_DIR,
+      imagesDir: path.join(DATA_DIR, 'images'),
+      dbFile: path.join(DATA_DIR, 'memories.json'),
+    }
+  }
+  const cleanUser = safeUsername(sub.replace(/^user:/, ''))
+  if (!cleanUser) throw new Error('Invalid user scope')
+  const root = path.join(DATA_DIR, 'users', cleanUser)
+  return {
+    root,
+    imagesDir: path.join(root, 'images'),
+    dbFile: path.join(root, 'memories.json'),
+  }
+}
+
+async function ensureSpace(sub) {
+  const { imagesDir, dbFile } = getSpacePaths(sub)
+  await fsp.mkdir(imagesDir, { recursive: true })
+  if (!fs.existsSync(dbFile)) {
+    await fsp.writeFile(dbFile, JSON.stringify({ memories: [] }, null, 2), 'utf8')
+  }
+}
+
+async function readUsers() {
+  try {
+    if (!fs.existsSync(USERS_FILE)) return {}
+    const parsed = JSON.parse(await fsp.readFile(USERS_FILE, 'utf8'))
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+async function writeUsers(users) {
+  await fsp.mkdir(DATA_DIR, { recursive: true })
+  await fsp.writeFile(USERS_FILE, JSON.stringify(users, null, 2), { mode: 0o600 })
+}
+
+async function readAccessRequests() {
+  try {
+    if (!fs.existsSync(ACCESS_REQUESTS_FILE)) return []
+    const parsed = JSON.parse(await fsp.readFile(ACCESS_REQUESTS_FILE, 'utf8'))
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
 async function ensureStorage() {
-  await fsp.mkdir(IMAGES_DIR, { recursive: true })
-  if (!fs.existsSync(DB_FILE)) {
-    await fsp.writeFile(DB_FILE, JSON.stringify({ memories: [] }, null, 2), 'utf8')
+  await ensureSpace('owner')
+  if (!fs.existsSync(USERS_FILE)) {
+    await writeUsers({})
+  }
+  if (!fs.existsSync(ACCESS_REQUESTS_FILE)) {
+    await fsp.writeFile(ACCESS_REQUESTS_FILE, '[]\n', { mode: 0o600 })
   }
   if (!vaultToken) {
     if (fs.existsSync(TOKEN_FILE)) {
@@ -79,9 +147,11 @@ async function ensureStorage() {
   }
 }
 
-async function readDb() {
+async function readDb(sub) {
   try {
-    const raw = await fsp.readFile(DB_FILE, 'utf8')
+    const { dbFile } = getSpacePaths(sub)
+    if (!fs.existsSync(dbFile)) return []
+    const raw = await fsp.readFile(dbFile, 'utf8')
     const parsed = JSON.parse(raw)
     const list = Array.isArray(parsed?.memories) ? parsed.memories : []
     list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
@@ -91,16 +161,22 @@ async function readDb() {
   }
 }
 
-let writeLock = Promise.resolve()
-function writeDb(memories) {
+const spaceWriteLocks = new Map()
+function writeDb(sub, memories) {
+  const prev = spaceWriteLocks.get(sub) || Promise.resolve()
   const sorted = [...memories].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-  const run = writeLock.then(async () => {
-    const tmp = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`
+  const run = prev.then(async () => {
+    await ensureSpace(sub)
+    const { dbFile } = getSpacePaths(sub)
+    const tmp = `${dbFile}.${process.pid}.${Date.now()}.tmp`
     await fsp.writeFile(tmp, JSON.stringify({ memories: sorted }, null, 2), 'utf8')
-    await fsp.rename(tmp, DB_FILE)
+    await fsp.rename(tmp, dbFile)
     return sorted
   })
-  writeLock = run.catch(() => {})
+  spaceWriteLocks.set(
+    sub,
+    run.catch(() => {}),
+  )
   return run
 }
 
@@ -125,23 +201,26 @@ function mimeFromFilename(name) {
   return 'image/jpeg'
 }
 
-async function saveDataUrlToDisk(dataUrl, baseName) {
+async function saveDataUrlToDisk(sub, dataUrl, baseName) {
   const match = typeof dataUrl === 'string' && dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/)
   if (!match) return null
+  await ensureSpace(sub)
+  const { imagesDir } = getSpacePaths(sub)
   const mime = match[1].toLowerCase()
   const ext = extFromMime(mime)
   const fileName = `${baseName}.${ext}`
-  const filePath = path.join(IMAGES_DIR, fileName)
+  const filePath = path.join(imagesDir, fileName)
   const buf = Buffer.from(match[2], 'base64')
   await fsp.writeFile(filePath, buf)
   return fileName
 }
 
-async function removeFilesForMemory(item) {
+async function removeFilesForMemory(sub, item) {
+  const { imagesDir } = getSpacePaths(sub)
   const candidates = [item?.imageFile, item?.thumbFile].filter(Boolean)
   for (const name of candidates) {
     const clean = path.basename(name)
-    await fsp.unlink(path.join(IMAGES_DIR, clean)).catch(() => {})
+    await fsp.unlink(path.join(imagesDir, clean)).catch(() => {})
   }
 }
 
@@ -153,33 +232,43 @@ function constantTimeEquals(aStr, bStr) {
   return crypto.timingSafeEqual(a, b)
 }
 
-function createSessionToken() {
-  const exp = (Date.now() + SESSION_TTL_MS).toString(36)
-  const nonce = crypto.randomBytes(8).toString('hex')
-  const payload = `${exp}.${nonce}`
+function createSessionToken(sub = 'owner') {
+  const payloadObj = {
+    sub,
+    exp: Date.now() + SESSION_TTL_MS,
+    nonce: crypto.randomBytes(8).toString('hex'),
+  }
+  const payload = Buffer.from(JSON.stringify(payloadObj)).toString('base64url')
   const sig = crypto.createHmac('sha256', vaultToken).update(payload).digest('hex')
   return `sess_${payload}.${sig}`
 }
 
 function verifySessionToken(token) {
-  if (!token || !token.startsWith('sess_') || !vaultToken) return false
-  const parts = token.slice(5).split('.')
-  if (parts.length !== 3) return false
-  const [expStr, nonce, sig] = parts
-  const exp = parseInt(expStr, 36)
-  if (!Number.isFinite(exp) || Date.now() > exp) return false
-  const expectedSig = crypto
-    .createHmac('sha256', vaultToken)
-    .update(`${expStr}.${nonce}`)
-    .digest('hex')
-  return constantTimeEquals(sig, expectedSig)
+  if (!token || !token.startsWith('sess_') || !vaultToken) return null
+  const body = token.slice(5)
+  const dotIdx = body.lastIndexOf('.')
+  if (dotIdx <= 0) return null
+  const payload = body.slice(0, dotIdx)
+  const sig = body.slice(dotIdx + 1)
+  const expectedSig = crypto.createHmac('sha256', vaultToken).update(payload).digest('hex')
+  if (!constantTimeEquals(sig, expectedSig)) return null
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
+    if (!parsed?.exp || Date.now() > parsed.exp) return null
+    return parsed.sub || 'owner'
+  } catch {
+    return null
+  }
 }
 
-function isAuthorized(req) {
+function getAuthSub(req) {
   const header = req.headers.authorization || ''
-  if (!header.startsWith('Bearer ')) return false
+  if (!header.startsWith('Bearer ')) return null
   const supplied = header.slice(7).trim()
-  return verifySessionToken(supplied) || constantTimeEquals(supplied, vaultToken)
+  const sub = verifySessionToken(supplied)
+  if (sub) return sub
+  if (constantTimeEquals(supplied, vaultToken)) return 'owner'
+  return null
 }
 
 function getClientIp(req) {
@@ -188,28 +277,24 @@ function getClientIp(req) {
   return req.socket?.remoteAddress || 'unknown'
 }
 
-function checkRateLimit(ip) {
+function checkRateLimit(map, ip, maxFails, windowMs) {
   const now = Date.now()
-  const entry = unlockAttempts.get(ip)
-  if (!entry || now - entry.windowStart > UNLOCK_WINDOW_MS) {
-    unlockAttempts.set(ip, { windowStart: now, fails: 0 })
+  const entry = map.get(ip)
+  if (!entry || now - entry.windowStart > windowMs) {
+    map.set(ip, { windowStart: now, count: 0 })
     return true
   }
-  return entry.fails < MAX_UNLOCK_FAILS
+  return entry.count < maxFails
 }
 
-function recordUnlockFail(ip) {
+function bumpRateLimit(map, ip, windowMs) {
   const now = Date.now()
-  const entry = unlockAttempts.get(ip)
-  if (!entry || now - entry.windowStart > UNLOCK_WINDOW_MS) {
-    unlockAttempts.set(ip, { windowStart: now, fails: 1 })
+  const entry = map.get(ip)
+  if (!entry || now - entry.windowStart > windowMs) {
+    map.set(ip, { windowStart: now, count: 1 })
   } else {
-    entry.fails += 1
+    entry.count += 1
   }
-}
-
-function clearUnlockFails(ip) {
-  unlockAttempts.delete(ip)
 }
 
 function applyCors(req, res) {
@@ -257,7 +342,45 @@ function readJsonBody(req) {
   })
 }
 
-// CLI utility: `node imprints-vault-server.mjs --set-password <password>`
+async function notifyGitHubIssue(entry) {
+  if (!GITHUB_NOTIFY_TOKEN) return false
+  try {
+    const title = `[Access Request] ${entry.name}${entry.desiredUsername ? ` (@${entry.desiredUsername})` : ''}`
+    const body = [
+      `### New Imprints Vault Access Request`,
+      ``,
+      `- **Name**: ${entry.name}`,
+      `- **Contact**: ${entry.contact}`,
+      `- **Requested Space / Username**: \`${entry.desiredUsername || 'not specified'}\``,
+      `- **Submitted**: ${entry.createdAt}`,
+      ``,
+      `#### Purpose / Note`,
+      entry.reason || '_No message provided_',
+      ``,
+      `---`,
+      `To approve on \`kaushals-mini-server\`:`,
+      `\`\`\`bash`,
+      `node /data/imprints-vault/imprints-vault-server.mjs --add-user "${entry.desiredUsername || 'friend'}" "TEMP_PASSWORD"`,
+      `\`\`\``,
+    ].join('\n')
+
+    const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/issues`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${GITHUB_NOTIFY_TOKEN}`,
+        Accept: 'application/vnd.github+json',
+        'Content-Type': 'application/json',
+        'User-Agent': 'imprints-vault-server',
+      },
+      body: JSON.stringify({ title, body, labels: ['access-request'] }),
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+// --- CLI Management Commands ---
 if (process.argv.includes('--set-password')) {
   const idx = process.argv.indexOf('--set-password')
   const pw = (process.argv[idx + 1] || '').trim()
@@ -265,13 +388,47 @@ if (process.argv.includes('--set-password')) {
     console.error('Usage: node imprints-vault-server.mjs --set-password "<4+ char password>"')
     process.exit(1)
   }
-  await fsp.mkdir(IMAGES_DIR, { recursive: true })
+  await ensureSpace('owner')
   const rec = hashPasswordScrypt(pw)
   await fsp.writeFile(PASSWORD_FILE, JSON.stringify(rec, null, 2), { mode: 0o600 })
-  console.log(`Password updated securely in ${PASSWORD_FILE}`)
+  console.log(`Owner password updated securely in ${PASSWORD_FILE}`)
   process.exit(0)
 }
 
+if (process.argv.includes('--add-user')) {
+  const idx = process.argv.indexOf('--add-user')
+  const uname = safeUsername(process.argv[idx + 1])
+  const pw = (process.argv[idx + 2] || '').trim()
+  if (!uname || pw.length < 4) {
+    console.error('Usage: node imprints-vault-server.mjs --add-user "<username>" "<4+ char password>"')
+    process.exit(1)
+  }
+  const users = await readUsers()
+  const rec = hashPasswordScrypt(pw)
+  users[uname] = { ...rec, createdAt: users[uname]?.createdAt || new Date().toISOString() }
+  await writeUsers(users)
+  await ensureSpace(`user:${uname}`)
+  console.log(`Provisioned isolated vault space for user "${uname}"`)
+  process.exit(0)
+}
+
+if (process.argv.includes('--remove-user')) {
+  const idx = process.argv.indexOf('--remove-user')
+  const uname = safeUsername(process.argv[idx + 1])
+  const users = await readUsers()
+  delete users[uname]
+  await writeUsers(users)
+  console.log(`Revoked access for user "${uname}" (stored files kept until manually removed)`)
+  process.exit(0)
+}
+
+if (process.argv.includes('--list-requests')) {
+  const reqs = await readAccessRequests()
+  console.log(JSON.stringify(reqs, null, 2))
+  process.exit(0)
+}
+
+// --- HTTP Server ---
 const server = http.createServer(async (req, res) => {
   applyCors(req, res)
 
@@ -290,45 +447,95 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
+    if (req.method === 'POST' && pathname === '/api/access-requests') {
+      const ip = getClientIp(req)
+      if (!checkRateLimit(reqRateMap, ip, MAX_ACCESS_REQS, ACCESS_REQ_WINDOW_MS)) {
+        sendJson(res, 429, { error: 'Too many access requests. Please wait a few minutes.' })
+        return
+      }
+      const body = await readJsonBody(req)
+      const name = String(body?.name || '').trim().slice(0, 80)
+      const contact = String(body?.contact || '').trim().slice(0, 120)
+      const desiredUsername = safeUsername(body?.desiredUsername || name)
+      const reason = String(body?.reason || '').trim().slice(0, 500)
+      if (!name || !contact) {
+        sendJson(res, 400, { error: 'Name and email/contact handle are required.' })
+        return
+      }
+      bumpRateLimit(reqRateMap, ip, ACCESS_REQ_WINDOW_MS)
+      const entry = {
+        id: `req_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`,
+        name,
+        contact,
+        desiredUsername,
+        reason,
+        createdAt: new Date().toISOString(),
+      }
+      const list = await readAccessRequests()
+      list.unshift(entry)
+      await fsp.writeFile(ACCESS_REQUESTS_FILE, JSON.stringify(list.slice(0, 200), null, 2), { mode: 0o600 })
+      const notifiedViaGitHub = await notifyGitHubIssue(entry)
+      sendJson(res, 200, { ok: true, id: entry.id, notifiedViaGitHub })
+      return
+    }
+
     if (req.method === 'POST' && pathname === '/api/unlock') {
       const ip = getClientIp(req)
-      if (!checkRateLimit(ip)) {
+      if (!checkRateLimit(unlockAttempts, ip, MAX_UNLOCK_FAILS, UNLOCK_WINDOW_MS)) {
         sendJson(res, 429, { error: 'Too many failed attempts. Try again in a minute.' })
         return
       }
       const body = await readJsonBody(req)
+      const rawUser = String(body?.username || '').trim().toLowerCase()
       const supplied = String(body?.password || '').trim()
       if (!supplied) {
         sendJson(res, 400, { error: 'Password is required' })
         return
       }
 
-      const matchesPassword = passwordRecord && verifyPasswordScrypt(supplied, passwordRecord)
-      const matchesToken = constantTimeEquals(supplied, vaultToken)
-
-      if (!matchesPassword && !matchesToken) {
-        recordUnlockFail(ip)
-        sendJson(res, 401, {
-          error: passwordRecord
-            ? 'Incorrect vault password'
-            : 'Vault password not set on server yet (enter your imp_... token or set VAULT_PASSWORD on server)',
-        })
+      // Owner login (blank username or 'owner')
+      if (!rawUser || rawUser === 'owner') {
+        const matchesPassword = passwordRecord && verifyPasswordScrypt(supplied, passwordRecord)
+        const matchesToken = constantTimeEquals(supplied, vaultToken)
+        if (!matchesPassword && !matchesToken) {
+          bumpRateLimit(unlockAttempts, ip, UNLOCK_WINDOW_MS)
+          sendJson(res, 401, {
+            error: passwordRecord
+              ? 'Incorrect vault password'
+              : 'Vault password not set on server yet',
+          })
+          return
+        }
+        unlockAttempts.delete(ip)
+        sendJson(res, 200, { ok: true, sub: 'owner', token: createSessionToken('owner') })
         return
       }
 
-      clearUnlockFails(ip)
-      sendJson(res, 200, { ok: true, token: createSessionToken() })
+      // Approved user space login
+      const cleanUser = safeUsername(rawUser)
+      const users = await readUsers()
+      const userRec = users[cleanUser]
+      if (!userRec || !verifyPasswordScrypt(supplied, userRec)) {
+        bumpRateLimit(unlockAttempts, ip, UNLOCK_WINDOW_MS)
+        sendJson(res, 401, { error: 'Invalid username or password' })
+        return
+      }
+      unlockAttempts.delete(ip)
+      const sub = `user:${cleanUser}`
+      await ensureSpace(sub)
+      sendJson(res, 200, { ok: true, sub, token: createSessionToken(sub) })
       return
     }
 
-    if (!isAuthorized(req)) {
-      sendJson(res, 401, { error: 'Unauthorized: invalid or missing Bearer token' })
+    const sub = getAuthSub(req)
+    if (!sub) {
+      sendJson(res, 401, { error: 'Unauthorized: invalid or expired session' })
       return
     }
 
     if (req.method === 'GET' && pathname === '/api/memories') {
-      const memories = await readDb()
-      sendJson(res, 200, { memories })
+      const memories = await readDb(sub)
+      sendJson(res, 200, { memories, space: sub })
       return
     }
 
@@ -339,7 +546,8 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 400, { error: 'Invalid media filename' })
         return
       }
-      const fullPath = path.join(IMAGES_DIR, fileName)
+      const { imagesDir } = getSpacePaths(sub)
+      const fullPath = path.join(imagesDir, fileName)
       if (!fs.existsSync(fullPath)) {
         sendJson(res, 404, { error: 'Media not found' })
         return
@@ -362,7 +570,7 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
-      const existing = await readDb()
+      const existing = await readDb(sub)
       const byId = new Map(existing.map((m) => [m.id, m]))
 
       for (const raw of incoming) {
@@ -374,13 +582,13 @@ const server = http.createServer(async (req, res) => {
         let thumbFile = prev?.thumbFile || null
 
         if (typeof raw.url === 'string' && raw.url.startsWith('data:image/')) {
-          imageFile = await saveDataUrlToDisk(raw.url, id)
+          imageFile = await saveDataUrlToDisk(sub, raw.url, id)
         }
         if (typeof raw.thumbUrl === 'string' && raw.thumbUrl.startsWith('data:image/')) {
           if (raw.thumbUrl === raw.url && imageFile) {
             thumbFile = imageFile
           } else {
-            thumbFile = await saveDataUrlToDisk(raw.thumbUrl, `${id}_thumb`)
+            thumbFile = await saveDataUrlToDisk(sub, raw.thumbUrl, `${id}_thumb`)
           }
         }
         if (!imageFile) continue
@@ -403,7 +611,7 @@ const server = http.createServer(async (req, res) => {
         byId.set(id, record)
       }
 
-      const updated = await writeDb(Array.from(byId.values()))
+      const updated = await writeDb(sub, Array.from(byId.values()))
       sendJson(res, 200, { memories: updated })
       return
     }
@@ -411,7 +619,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'PATCH' && pathname.startsWith('/api/memories/')) {
       const id = safeId(decodeURIComponent(pathname.slice('/api/memories/'.length)))
       const patch = await readJsonBody(req)
-      const existing = await readDb()
+      const existing = await readDb(sub)
       const idx = existing.findIndex((m) => m.id === id)
       if (idx === -1) {
         sendJson(res, 404, { error: 'Memory not found' })
@@ -430,36 +638,36 @@ const server = http.createServer(async (req, res) => {
       delete next.url
       delete next.thumbUrl
       existing[idx] = next
-      const updated = await writeDb(existing)
+      const updated = await writeDb(sub, existing)
       sendJson(res, 200, { memories: updated })
       return
     }
 
     if (req.method === 'DELETE' && pathname === '/api/samples') {
-      const existing = await readDb()
+      const existing = await readDb(sub)
       const kept = []
       for (const item of existing) {
         if (item.isSample) {
-          await removeFilesForMemory(item)
+          await removeFilesForMemory(sub, item)
         } else {
           kept.push(item)
         }
       }
-      const updated = await writeDb(kept)
+      const updated = await writeDb(sub, kept)
       sendJson(res, 200, { memories: updated })
       return
     }
 
     if (req.method === 'DELETE' && pathname.startsWith('/api/memories/')) {
       const id = safeId(decodeURIComponent(pathname.slice('/api/memories/'.length)))
-      const existing = await readDb()
+      const existing = await readDb(sub)
       const target = existing.find((m) => m.id === id)
       if (!target) {
         sendJson(res, 404, { error: 'Memory not found' })
         return
       }
-      await removeFilesForMemory(target)
-      const updated = await writeDb(existing.filter((m) => m.id !== id))
+      await removeFilesForMemory(sub, target)
+      const updated = await writeDb(sub, existing.filter((m) => m.id !== id))
       sendJson(res, 200, { memories: updated })
       return
     }
@@ -476,8 +684,8 @@ ensureStorage()
     server.listen(PORT, HOST, () => {
       console.log(`Imprints Vault Server listening on http://${HOST}:${PORT}`)
       console.log(`Persistent storage dir: ${DATA_DIR}`)
-      console.log(`Password auth configured: ${passwordRecord ? 'yes' : 'no (set VAULT_PASSWORD or run --set-password)'}`)
-      console.log(`Vault Bearer Token: ${vaultToken}`)
+      console.log(`Password auth configured: ${passwordRecord ? 'yes' : 'no'}`)
+      console.log(`GitHub auto-notify configured: ${GITHUB_NOTIFY_TOKEN ? 'yes' : 'no'}`)
     })
   })
   .catch((err) => {

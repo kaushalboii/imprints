@@ -44,6 +44,7 @@ export default function ShotChrome({
   modalOpen = false,
   onOpenUpload,
   onOpenUnlock,
+  onOpenRequestAccess,
   onLockVault,
   onClearSamples,
   onRestoreSamples,
@@ -177,7 +178,7 @@ export default function ShotChrome({
                 </p>
                 <p className="body" style={{ color: 'var(--neutral-content-support)' }}>
                   {vaultUnlocked
-                    ? `Unlocked — syncing ${memoriesCount} ${memoriesCount === 1 ? 'memory' : 'memories'} directly with your private server.`
+                    ? `Unlocked (${remoteCfg.space === 'owner' ? 'Owner Vault' : `@${remoteCfg.space.replace(/^user:/, '')}`}) — syncing ${memoriesCount} ${memoriesCount === 1 ? 'memory' : 'memories'} with your private server.`
                     : `Viewing ${memoriesCount} default sample memories. Enter your vault password to access your private archive.`}
                 </p>
               </div>
@@ -245,16 +246,28 @@ export default function ShotChrome({
                       </button>
                     </>
                   ) : (
-                    <button
-                      type="button"
-                      className="imprints-pill-btn imprints-pill-btn-primary"
-                      onClick={() => {
-                        setAboutOpen(false)
-                        onOpenUnlock?.()
-                      }}
-                    >
-                      Unlock Private Vault
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="imprints-pill-btn imprints-pill-btn-primary"
+                        onClick={() => {
+                          setAboutOpen(false)
+                          onOpenUnlock?.()
+                        }}
+                      >
+                        Unlock Private Vault
+                      </button>
+                      <button
+                        type="button"
+                        className="imprints-pill-btn"
+                        onClick={() => {
+                          setAboutOpen(false)
+                          onOpenRequestAccess?.()
+                        }}
+                      >
+                        Request Access
+                      </button>
+                    </>
                   )}
                 </div>
                 {importStatus && (

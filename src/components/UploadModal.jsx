@@ -1,20 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
 import { prepareUploadedMemory } from '../utils/photoTools'
+import { geocodePlaceName } from '../utils/geocode'
 import ButtonCustom from './ButtonCustom'
 
 const LOCATION_PRESETS = [
-  { label: 'Bengaluru, IN', place: 'Bengaluru', country: 'India', lat: 12.9716, lng: 77.5946 },
   { label: 'Chennai, IN', place: 'Chennai', country: 'India', lat: 13.0827, lng: 80.2707 },
+  { label: 'Bengaluru, IN', place: 'Bengaluru', country: 'India', lat: 12.9716, lng: 77.5946 },
   { label: 'Mumbai, IN', place: 'Mumbai', country: 'India', lat: 19.076, lng: 72.8777 },
   { label: 'Ladakh, IN', place: 'Leh Ladakh', country: 'India', lat: 34.1526, lng: 77.5771 },
 ]
 
 export default function UploadModal({ onClose, onSave }) {
   const inputRef = useRef(null)
+  const geocodeTimersRef = useRef(new Map())
   const [dragging, setDragging] = useState(false)
   const [processing, setProcessing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [items, setItems] = useState([])
+  const [pinHints, setPinHints] = useState({})
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -22,19 +25,36 @@ export default function UploadModal({ onClose, onSave }) {
       if (e.key === 'Escape' && !saving) onClose?.()
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      for (const timer of geocodeTimersRef.current.values()) clearTimeout(timer)
+    }
   }, [onClose, saving])
 
   const handleFiles = async (fileList) => {
-    const files = Array.from(fileList || []).filter((f) => f.type.startsWith('image/'))
-    if (!files.length) {
+    const incoming = Array.from(fileList || []).filter((f) => f.type.startsWith('image/'))
+    if (!incoming.length) {
       setError('Please select valid image files (JPG, PNG, WebP).')
       return
     }
+    const existingKeys = new Set(items.map((it) => it._fileKey).filter(Boolean))
+    const files = incoming.filter((f) => {
+      const k = `${f.name}:${f.size}:${f.lastModified}`
+      if (existingKeys.has(k)) return false
+      existingKeys.add(k)
+      return true
+    })
+    if (!files.length) return
+
     setError('')
     setProcessing(true)
     try {
-      const prepared = await Promise.all(files.map(prepareUploadedMemory))
+      const prepared = await Promise.all(
+        files.map(async (f) => {
+          const item = await prepareUploadedMemory(f)
+          return { ...item, _fileKey: `${f.name}:${f.size}:${f.lastModified}` }
+        }),
+      )
       setItems((prev) => [...prev, ...prepared])
     } catch (err) {
       console.error(err)
@@ -48,6 +68,36 @@ export default function UploadModal({ onClose, onSave }) {
     setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, ...patch } : it)))
   }
 
+  const scheduleAutoGeocode = (itemId, placeVal, countryVal) => {
+    const existingTimer = geocodeTimersRef.current.get(itemId)
+    if (existingTimer) clearTimeout(existingTimer)
+    if (!placeVal || placeVal.trim().length < 2) return
+
+    const timer = setTimeout(async () => {
+      const geo = await geocodePlaceName(placeVal, countryVal)
+      if (!geo) return
+      setItems((prev) =>
+        prev.map((it) => {
+          if (it.id !== itemId) return it
+          // Preserve manual or EXIF edits if user typed a different place meanwhile
+          if (it.place.trim().toLowerCase() !== placeVal.trim().toLowerCase()) return it
+          return {
+            ...it,
+            country: it.country || geo.country,
+            latitude: geo.lat,
+            longitude: geo.lng,
+          }
+        }),
+      )
+      setPinHints((prev) => ({
+        ...prev,
+        [itemId]: `Auto-pinned: ${geo.place}${geo.country ? `, ${geo.country}` : ''} (${geo.lat}, ${geo.lng})`,
+      }))
+    }, 520)
+
+    geocodeTimersRef.current.set(itemId, timer)
+  }
+
   const removeItem = (idx) => {
     setItems((prev) => prev.filter((_, i) => i !== idx))
   }
@@ -58,22 +108,35 @@ export default function UploadModal({ onClose, onSave }) {
     setError('')
     setSaving(true)
     try {
-      const cleaned = items.map((it) => {
-        const latStr = String(it.latitude ?? '').trim()
-        const lngStr = String(it.longitude ?? '').trim()
-        const latNum = latStr === '' ? null : Number(latStr)
-        const lngNum = lngStr === '' ? null : Number(lngStr)
-        return {
-          ...it,
-          latitude: Number.isFinite(latNum) ? latNum : null,
-          longitude: Number.isFinite(lngNum) ? lngNum : null,
-        }
-      })
-      await onSave(cleaned)
+      // Ensure any pending place name without coordinates gets geocoded before saving
+      const resolved = await Promise.all(
+        items.map(async (it) => {
+          const cleanItem = { ...it }
+          delete cleanItem._fileKey
+          let latStr = String(cleanItem.latitude ?? '').trim()
+          let lngStr = String(cleanItem.longitude ?? '').trim()
+          if ((!latStr || !lngStr) && cleanItem.place?.trim().length >= 2) {
+            const geo = await geocodePlaceName(cleanItem.place, cleanItem.country)
+            if (geo) {
+              latStr = String(geo.lat)
+              lngStr = String(geo.lng)
+              if (!cleanItem.country) cleanItem.country = geo.country
+            }
+          }
+          const latNum = latStr === '' ? null : Number(latStr)
+          const lngNum = lngStr === '' ? null : Number(lngStr)
+          return {
+            ...cleanItem,
+            latitude: Number.isFinite(latNum) ? latNum : null,
+            longitude: Number.isFinite(lngNum) ? lngNum : null,
+          }
+        }),
+      )
+      await onSave(resolved)
       onClose()
     } catch (err) {
       console.error(err)
-      setError(err?.message || 'Could not save memories to your local vault.')
+      setError(err?.message || 'Could not save memories to your vault.')
     } finally {
       setSaving(false)
     }
@@ -92,7 +155,7 @@ export default function UploadModal({ onClose, onSave }) {
           <div>
             <h2 className="title6">Add Private Memory</h2>
             <p className="caption" style={{ color: 'var(--neutral-content-support)', marginTop: 4 }}>
-              EXIF camera, date & GPS tags are extracted automatically. Saved privately on this device.
+              EXIF camera, date &amp; GPS tags extract automatically. Type any city name (e.g. Chennai) to auto-pin coordinates.
             </p>
           </div>
           <button
@@ -126,13 +189,16 @@ export default function UploadModal({ onClose, onSave }) {
             accept="image/*"
             multiple
             style={{ display: 'none' }}
-            onChange={(e) => handleFiles(e.target.files)}
+            onChange={(e) => {
+              handleFiles(e.target.files)
+              e.target.value = ''
+            }}
           />
           <span className="body">
             {processing ? 'Reading EXIF & generating pixel preview...' : 'Drop photos here or click to browse'}
           </span>
           <span className="caption" style={{ color: 'var(--neutral-content-support)' }}>
-            Supports multi-photo upload · Stays 100% private in IndexedDB
+            Supports multi-photo upload · Saved privately on your server vault
           </span>
         </div>
 
@@ -173,12 +239,16 @@ export default function UploadModal({ onClose, onSave }) {
                     />
                   </div>
                   <div className="imprints-field">
-                    <label>Place / City</label>
+                    <label>Place / City (auto-maps GPS)</label>
                     <input
                       className="imprints-input"
                       value={item.place}
-                      onChange={(e) => updateItem(idx, { place: e.target.value })}
-                      placeholder="Bengaluru"
+                      onChange={(e) => {
+                        const val = e.target.value
+                        updateItem(idx, { place: val })
+                        scheduleAutoGeocode(item.id, val, item.country)
+                      }}
+                      placeholder="e.g. Chennai"
                     />
                   </div>
                   <div className="imprints-field">
@@ -209,7 +279,7 @@ export default function UploadModal({ onClose, onSave }) {
                     />
                   </div>
                   <div className="imprints-field imprints-field-full">
-                    <label>Map Pin (Optional Lat / Lng or Quick Preset)</label>
+                    <label>Map Pin (Auto-filled from Place or Preset)</label>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       <input
                         className="imprints-input"
@@ -231,19 +301,28 @@ export default function UploadModal({ onClose, onSave }) {
                           type="button"
                           className="imprints-pill-btn"
                           style={{ height: 30, fontSize: 11 }}
-                          onClick={() =>
+                          onClick={() => {
                             updateItem(idx, {
                               place: item.place || p.place,
                               country: item.country || p.country,
                               latitude: p.lat,
                               longitude: p.lng,
                             })
-                          }
+                            setPinHints((prev) => ({
+                              ...prev,
+                              [item.id]: `Pinned: ${p.place}, ${p.country} (${p.lat}, ${p.lng})`,
+                            }))
+                          }}
                         >
                           {p.place}
                         </button>
                       ))}
                     </div>
+                    {pinHints[item.id] && (
+                      <span className="caption" style={{ color: 'var(--neutral-content-support)', marginTop: 2 }}>
+                        {pinHints[item.id]}
+                      </span>
+                    )}
                   </div>
                   <div className="imprints-field imprints-field-full">
                     <label>Private Note</label>

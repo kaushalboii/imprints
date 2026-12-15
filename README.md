@@ -33,28 +33,32 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <strong>3D WebGL Trail Flow</strong><br />
-      <img src="docs/readme/flow-trail.png" alt="Imprints 3D WebGL Trail Flow" />
+      <strong>3D WebGL Flow — Reel Mode</strong><br />
+      <img src="docs/readme/flow-reel.png" alt="Imprints 3D WebGL Flow Reel Mode" />
     </td>
+    <td width="50%" align="center">
+      <strong>3D WebGL Flow — Trail Mode</strong><br />
+      <img src="docs/readme/flow-trail.png" alt="Imprints 3D WebGL Flow Trail Mode" />
+    </td>
+  </tr>
+  <tr>
     <td width="50%" align="center">
       <strong>Interactive 3D Globe Map</strong><br />
       <img src="docs/readme/map.png" alt="Imprints 3D Vector Globe Map" />
     </td>
-  </tr>
-  <tr>
     <td width="50%" align="center">
       <strong>Filterable Editorial Grid</strong><br />
       <img src="docs/readme/grid.png" alt="Imprints Editorial Grid and Multi-Facet Filters" />
     </td>
+  </tr>
+  <tr>
     <td width="50%" align="center">
       <strong>Memory Inspector &amp; Mini-Globe</strong><br />
       <img src="docs/readme/viewer.png" alt="Imprints Memory Inspector with EXIF and Mini-Globe" />
     </td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center">
-      <strong>Password-Gated Private Vault Unlock</strong><br />
-      <img src="docs/readme/unlock.png" alt="Imprints Password Unlock Modal" width="72%" />
+    <td width="50%" align="center">
+      <strong>Password Unlock &amp; Request Access</strong><br />
+      <img src="docs/readme/unlock.png" alt="Imprints Password Unlock and Access Request Modal" />
     </td>
   </tr>
 </table>
@@ -64,14 +68,15 @@
 ## Features & Spaces
 
 ### 1. Three Interactive Spaces
-- **Flow (`#/`)** — Custom WebGL2 / GLSL ES 3.00 renderer (`src/components/ShotFlow.jsx`) with a continuous 3D Lissajous flight trail, velocity-reactive focal magnification, and smooth drag/scroll exploration.
+- **Flow (`#/`)** — Custom WebGL2 / GLSL ES 3.00 renderer (`src/components/ShotFlow.jsx`) with smooth morphing transitions across **Reel** (curved spiral with velocity smear), **Wall** (infinite parallax field), **Trail** (Lissajous curve flight path), and **Drift** (depth-sorted cloud) — strictly 1:1 with your uploaded memories (zero duplicate cards).
 - **Grid (`#/grid`)** — Editorial 4-column responsive gallery (`src/components/ShotGrid.jsx`, `src/components/ShotCard.jsx`) with quantized 5-color pixelated canvas reveal placeholders, rolling memory counter, multi-facet filters (**Camera**, **Lens**, **Year**, **Place**) with live counts, disabled zero-match combinations, and a compact mobile accordion filter menu.
 - **Map (`#/map`)** — Interactive **MapLibre GL** 3D atmospheric globe (`src/components/ShotMap.jsx`, `src/components/MapView.jsx`) with full vector coastlines, country borders, labels, glowing memory pins, hover thumbnail previews, and offline GeoJSON fallback (`src/data/worldLand.js`).
 
 ### 2. Password-Gated Private Vault & Public Sample Mode
 - **Default Sample Preview**: Opening the site without unlocking displays 10 canvas-rendered sample memories across Flow, Grid, and Map — zero private data is exposed.
 - **Password Unlock From Any Device (`L`)**: Entering your vault password (`src/components/ServerConnectOverlay.jsx`) wakes your private backend if paused, verifies via salted `scrypt` + rate-limited `POST /api/unlock`, receives a short-lived **HMAC-SHA256 signed session token** stored in `sessionStorage` (cleared automatically on tab close or **Lock Vault**), and loads your private archive in memory.
-- **Drag-and-Drop Upload + EXIF Extraction (`src/components/UploadModal.jsx`, `src/utils/exifParser.js`, `src/utils/photoTools.js`)**: Zero-dependency binary JPEG EXIF/GPS parser extracts capture date, camera, lens, focal length, aperture, shutter speed, ISO, GPS coordinates, and elevation in browser memory while generating compressed WebP/JPEG variants and a 5-color median-cut palette.
+- **Request Access & Multi-User Spaces**: Visitors can click **Request Access** in the Unlock modal or Imprints drawer to notify Kaushal via server webhook / GitHub Issue notification + email. Approved users receive their own isolated server storage space (`--add-user`).
+- **Auto-Geocoding + EXIF Extraction (`src/components/UploadModal.jsx`, `src/utils/exifParser.js`, `src/utils/geocode.js`, `src/utils/photoTools.js`)**: Zero-dependency binary JPEG EXIF/GPS parser extracts capture date, camera, lens, focal length, aperture, shutter speed, ISO, GPS coordinates, and elevation — and typing any place name (e.g. `Chennai`) automatically resolves latitude, longitude, and country without manual coordinate entry.
 - **FLIP Memory Viewer (`src/components/ShotViewer.jsx`)**: Smooth transform transition with `← Prev` / `Next →` navigation, EXIF telemetry rows, circular 3D mini-globe pin, inline editing, and two-step delete confirmation.
 - **Themes & Shortcuts**: Dark / Light theme switch (`T`), About & Vault drawer (`I`), Upload / Unlock (`U` / `L`), Viewer navigation (`←` / `→`), and `Esc` to close overlays.
 

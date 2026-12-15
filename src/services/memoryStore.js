@@ -14,6 +14,7 @@ export const DEFAULT_MACHINE_ID = 'm_agq2i7yzuidu26jymgrfnit3ea'
 const LEGACY_DB_NAME = 'imprints_private_vault'
 const META_KEY_REMOTE_URL = 'imprints_remote_url_v1'
 const META_KEY_REMOTE_TOKEN = 'imprints_remote_token_v1'
+const META_KEY_REMOTE_SPACE = 'imprints_remote_space_v1'
 const META_KEY_INSTABOX_KEY = 'imprints_instabox_key_v1'
 const META_KEY_MACHINE_ID = 'imprints_instabox_machine_v1'
 
@@ -59,11 +60,13 @@ export function getRemoteVaultConfig() {
   const savedUrl = (localStorage.getItem(META_KEY_REMOTE_URL) || '').trim().replace(/\/+$/, '')
   const url = savedUrl || DEFAULT_REMOTE_URL
   const token = (sessionStorage.getItem(META_KEY_REMOTE_TOKEN) || '').trim()
+  const space = (sessionStorage.getItem(META_KEY_REMOTE_SPACE) || 'owner').trim()
   const instaboxApiKey = (localStorage.getItem(META_KEY_INSTABOX_KEY) || '').trim()
   const machineId = (localStorage.getItem(META_KEY_MACHINE_ID) || DEFAULT_MACHINE_ID).trim()
   return {
     url,
     token,
+    space,
     instaboxApiKey,
     machineId,
     unlocked: Boolean(url && token),
@@ -92,6 +95,7 @@ export function saveWakeSettings({ url, instaboxApiKey, machineId }) {
 
 export function lockServerVault() {
   sessionStorage.removeItem(META_KEY_REMOTE_TOKEN)
+  sessionStorage.removeItem(META_KEY_REMOTE_SPACE)
   localStorage.removeItem(META_KEY_REMOTE_TOKEN)
   clearSessionMediaCache()
   return listSampleMemories()
@@ -293,9 +297,10 @@ export async function loadFullMediaUrl(shot) {
   return p
 }
 
-export async function unlockServerVault({ password, url, instaboxApiKey, machineId, onStatus }) {
+export async function unlockServerVault({ username = '', password, url, instaboxApiKey, machineId, onStatus }) {
   const cfg = saveWakeSettings({ url, instaboxApiKey, machineId })
   const cleanPw = String(password || '').trim()
+  const cleanUser = String(username || '').trim().toLowerCase()
   if (!cleanPw) throw new Error('Password is required')
 
   await wakeRemoteServer({
@@ -311,17 +316,18 @@ export async function unlockServerVault({ password, url, instaboxApiKey, machine
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password: cleanPw }),
+      body: JSON.stringify({ username: cleanUser, password: cleanPw }),
     },
     { ...cfg, token: '' },
   )
 
   let sessionToken = ''
+  let space = 'owner'
   if (unlockRes.ok) {
     const data = await unlockRes.json()
     sessionToken = String(data?.token || '').trim()
+    space = String(data?.sub || 'owner').trim()
   } else if (unlockRes.status === 404 && cleanPw.startsWith('imp_')) {
-    // Backwards compatibility if server hasn't restarted with /api/unlock yet
     sessionToken = cleanPw
   } else {
     let errMsg = `Unlock failed (HTTP ${unlockRes.status})`
@@ -339,9 +345,77 @@ export async function unlockServerVault({ password, url, instaboxApiKey, machine
   }
 
   sessionStorage.setItem(META_KEY_REMOTE_TOKEN, sessionToken)
+  sessionStorage.setItem(META_KEY_REMOTE_SPACE, space)
   localStorage.removeItem(META_KEY_REMOTE_TOKEN)
   clearSessionMediaCache()
   return listMemories({ onStatus })
+}
+
+export async function requestVaultAccess({ name, contact, desiredUsername, reason, onStatus }) {
+  const cleanName = String(name || '').trim()
+  const cleanContact = String(contact || '').trim()
+  const cleanUser = String(desiredUsername || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '')
+  const cleanReason = String(reason || '').trim()
+
+  if (!cleanName || !cleanContact) {
+    throw new Error('Please enter your name and email/contact handle.')
+  }
+
+  const issueTitle = `[Access Request] ${cleanName}${cleanUser ? ` (@${cleanUser})` : ''}`
+  const issueBody = [
+    `### Imprints Private Space Access Request`,
+    `- **Name**: ${cleanName}`,
+    `- **Preferred Username**: \`${cleanUser || 'not specified'}\``,
+    `- **Contact**: ${cleanContact}`,
+    cleanReason ? `- **Message**: ${cleanReason}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+
+  const githubIssueUrl = `https://github.com/kaushalboii/imprints/issues/new?title=${encodeURIComponent(issueTitle)}&body=${encodeURIComponent(issueBody)}&labels=access-request`
+  const mailtoUrl = `mailto:kaushalmaranm@gmail.com?subject=${encodeURIComponent(issueTitle)}&body=${encodeURIComponent(issueBody)}`
+
+  let savedOnServer = false
+  let notifiedViaGitHub = false
+  try {
+    onStatus?.('Sending request to Kaushal...')
+    await wakeRemoteServer({ onStatus })
+    const res = await remoteFetch(
+      '/api/access-requests',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: cleanName,
+          contact: cleanContact,
+          desiredUsername: cleanUser,
+          reason: cleanReason,
+        }),
+      },
+      { ...getRemoteVaultConfig(), token: '' },
+    )
+    if (res.ok) {
+      const data = await res.json()
+      savedOnServer = true
+      notifiedViaGitHub = Boolean(data?.notifiedViaGitHub)
+    } else if (res.status === 429) {
+      const data = await res.json().catch(() => ({}))
+      throw new Error(data?.error || 'Too many requests. Please try again later.')
+    }
+  } catch (err) {
+    if (err?.message?.includes('Too many requests')) throw err
+  }
+
+  return {
+    ok: true,
+    savedOnServer,
+    notifiedViaGitHub,
+    githubIssueUrl,
+    mailtoUrl,
+  }
 }
 
 // --- Repository API ---

@@ -2,6 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import HugeWord from './HugeWord'
 import ButtonCustom from './ButtonCustom'
 
+const FLOW_MODES = [
+  { id: 'spiral', label: 'Reel' },
+  { id: 'field', label: 'Wall' },
+  { id: 'curve', label: 'Trail' },
+  { id: 'cloud', label: 'Drift' },
+]
+
 const FOV = (40 * Math.PI) / 180
 const BASE_EXTRAS = { fit: 0, bend: 0, smear: 0, backAlpha: 0.25 }
 const IDENTITY_QUAT = [0, 0, 0, 1]
@@ -68,38 +75,56 @@ function sampleCurve(t) {
 
 const POSES = {
   field(i, count, state, vp) {
-    const baseW = clamp(0.12 * vp.width, 110, 240)
-    const rows = Math.ceil(count / 6)
-    const spanW = Math.max(1.7 * vp.width, 6 * baseW * 1.9)
-    const spanH = Math.max(1.8 * vp.height, rows * baseW * 1.9)
-    const colW = spanW / 6
+    const baseW = clamp(0.14 * vp.width, 130, 250)
+    const cols = Math.min(6, Math.max(1, count))
+    const rows = Math.max(1, Math.ceil(count / cols))
+    const spanW = Math.max(1.35 * vp.width, cols * baseW * 1.9)
+    const spanH = Math.max(1.35 * vp.height, rows * baseW * 1.9)
+    const colW = spanW / cols
     const rowH = spanH / rows
-    const col = i % 6
-    const row = Math.floor(i / 6)
-    const sx = (col + 0.5 + (row % 2) * 0.5 + (hashVal(i, 1) - 0.5) * 0.5) * colW
-    const sy = (row + 0.5 + (hashVal(i, 2) - 0.5) * 0.5) * rowH
+    const col = i % cols
+    const row = Math.floor(i / cols)
+    const sx = (col + 0.5 + (row % 2) * 0.35 + (hashVal(i, 1) - 0.5) * 0.4) * colW
+    const sy = (row + 0.5 + (hashVal(i, 2) - 0.5) * 0.4) * rowH
     const x = wrapMod(sx + state.panX, spanW) - spanW / 2
     const y = wrapMod(sy + state.panY, spanH) - spanH / 2
     const margin = Math.min(spanW / 2 - Math.abs(x), spanH / 2 - Math.abs(y))
     return {
       x,
       y: -y,
-      z: -420 + 520 * hashVal(i, 3),
+      z: -320 + 420 * hashVal(i, 3),
       q: IDENTITY_QUAT,
-      width: baseW * (0.7 + 0.6 * hashVal(i, 4)),
+      width: baseW * (0.78 + 0.45 * hashVal(i, 4)),
       curve: 0,
-      alpha: smoothstep(0, 0.5 * Math.min(colW, rowH), margin),
+      alpha: count <= 3 ? 1 : smoothstep(0, 0.45 * Math.min(colW, rowH), margin),
       shade: 1,
       ...BASE_EXTRAS,
     }
   },
   spiral(i, count, state, vp) {
     const u = spiralUnit(vp)
+    if (count <= 1) {
+      return {
+        x: 0,
+        y: 0,
+        z: 1.6 * u,
+        q: IDENTITY_QUAT,
+        width: 1.55 * u,
+        curve: 0,
+        alpha: 1,
+        shade: 1,
+        fit: 1,
+        bend: 0,
+        smear: 0,
+        backAlpha: 1,
+      }
+    }
     const h = wrapMod(i + state.travel, count) - count / 2
     const angle = 0.525 * h
     const aspectPad = (4 / 3) * 1.15
     const halfA = (Math.PI / 2 - angle) / 2
     const s = Math.sin(halfA)
+    const fadeEdge = Math.min(2, count * 0.25)
     return {
       x: 2 * Math.cos(angle) * u,
       y: (0.5 * h - 1.4) * u,
@@ -107,7 +132,7 @@ const POSES = {
       q: [0, s, 0, Math.cos(halfA)],
       width: 1.15 * u,
       curve: 1 / (((aspectPad * aspectPad) / 1.6) * u),
-      alpha: smoothstep(count / 2, count / 2 - 2, Math.abs(h)),
+      alpha: count <= 3 ? 1 : smoothstep(count / 2, count / 2 - fadeEdge, Math.abs(h)),
       shade: 1,
       fit: 1,
       bend: 0.1 / u,
@@ -117,18 +142,34 @@ const POSES = {
   },
   curve(i, count, state, vp) {
     const scale = vp.height / 9
+    if (count <= 1) {
+      return {
+        x: 0,
+        y: 0,
+        z: 2.2 * scale,
+        q: IDENTITY_QUAT,
+        width: 2.2 * scale,
+        curve: 0,
+        alpha: 1,
+        shade: 1,
+        ...BASE_EXTRAS,
+        fit: 1,
+      }
+    }
     const { length } = getCurveTable()
-    const frac = i / count
-    const pt = sampleCurve(frac)
+    const span = clamp(count / 55, 0.18, 1)
+    let dFrac = wrapMod(i / count - wrapMod(state.loop, 1), 1)
+    if (dFrac > 0.5) dFrac -= 1
+    const sampleFrac = wrapMod(state.loop + dFrac * span, 1)
+    const pt = sampleCurve(sampleFrac)
     const cam = sampleCurve(state.loop)
-    const j = -1 + 2 * hashVal(i, 21)
-    const n = -0.75 + 1.5 * hashVal(i, 22)
-    const w = 0.18 + 0.22 * hashVal(i, 23)
+    const j = -0.9 + 1.8 * hashVal(i, 21)
+    const n = -0.65 + 1.3 * hashVal(i, 22)
+    const w = 0.22 + 0.22 * hashVal(i, 23)
     const x = pt.x + pt.nx * j - cam.x
     const y = pt.y + pt.ny * j - cam.y
     const z = pt.z + n - cam.z
-    let df = Math.abs(frac - wrapMod(state.loop, 1))
-    if (df > 0.5) df = 1 - df
+    const df = Math.abs(dFrac) * span
     const distXY = Math.hypot(x, y)
     const distCam = Math.hypot(x, y, 10 - z)
     return {
@@ -144,33 +185,25 @@ const POSES = {
     }
   },
   cloud(i, count, state, vp) {
-    const spanW = 4 * vp.width
-    const spanH = 4 * vp.height
+    const spanW = Math.max(1.5, Math.min(4, count * 0.25)) * vp.width
+    const spanH = Math.max(1.5, Math.min(4, count * 0.25)) * vp.height
     const spd = 0.5 + 0.5 * hashVal(i, 31)
     const x = wrapMod(hashVal(i, 32) * spanW + state.drift * spd * 0.06 * vp.height + state.cloudX, spanW) - spanW / 2
     const y = wrapMod(hashVal(i, 33) * spanH + state.cloudY, spanH) - spanH / 2
-    const depth = 4 - wrapMod(4.2 * hashVal(i, 34) + state.depth, 4.2)
+    const depth = 3.2 - wrapMod(3.0 * hashVal(i, 34) + state.depth, 3.0)
     return {
       x,
       y: -y,
       z: (vp.height / 2 / Math.tan(FOV / 2)) * (1 - depth),
       q: IDENTITY_QUAT,
-      width: 0.22 * vp.height,
+      width: 0.24 * vp.height,
       curve: 0,
-      alpha: smoothstep(4, 3.4, depth) * smoothstep(0.08, 0.3, depth),
+      alpha: count <= 3 ? 1 : smoothstep(3.3, 2.8, depth) * smoothstep(0.08, 0.35, depth),
       shade: 1,
       ...BASE_EXTRAS,
       fit: 1,
     }
   },
-}
-
-function getCardCount(mode, imageCount) {
-  const minSpiral = Math.max(imageCount, 12)
-  if (mode === 'curve') return 220
-  if (mode === 'cloud') return 90
-  if (mode === 'spiral') return minSpiral
-  return Math.max(imageCount, 24)
 }
 
 function makeHiddenPose(pose) {
@@ -398,7 +431,6 @@ function projectCardCenter(pose, cardW, cardH, camera, projMat, vp) {
   const vx = pose.x - camera.x
   const vy = pose.y - camera.y
   const vz = pose.z - camera.z
-  // Column-major projection * [vx, vy, vz, 1]
   const clipW = -vz
   if (clipW <= 10) return null
   const clipX = projMat[0] * vx
@@ -413,8 +445,10 @@ function projectCardCenter(pose, cardW, cardH, camera, projMat, vp) {
 
 export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenUpload }) {
   const canvasRef = useRef(null)
+  const engineRef = useRef(null)
   const hitBoxesRef = useRef([])
   const dragDistRef = useRef(0)
+  const modeRefs = useRef({})
   const cardsRef = useRef([])
   const hasMountedFlowRef = useRef(false)
   const flowStateRef = useRef({
@@ -430,7 +464,8 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
     targetLoop: 0,
     targetDepth: 0,
   })
-  const mode = 'curve'
+  const [mode, setMode] = useState('spiral')
+  const [modePill, setModePill] = useState({ x: 0, width: 0, ready: false })
   const [webglFailed, setWebglFailed] = useState(false)
 
   const mediaSignature = shots.map((s) => `${s.id}:${s.thumbUrl || s.url}`).join('|')
@@ -442,6 +477,17 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
       if (latest) card.shot = latest
     }
   }, [shots])
+
+  useEffect(() => {
+    const updatePill = () => {
+      const btn = modeRefs.current[mode]
+      if (!btn) return
+      setModePill({ x: btn.offsetLeft, width: btn.offsetWidth, ready: true })
+    }
+    updatePill()
+    window.addEventListener('resize', updatePill)
+    return () => window.removeEventListener('resize', updatePill)
+  }, [mode, shots.length])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -528,15 +574,11 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
 
+    // Strictly 1 slot per memory — never duplicate uploaded photos
     const count = shots.length
     const cards = shots.map((s) => ({ shot: s, texture: null, aspect: 0.75, loadedAt: null }))
     cardsRef.current = cards
-    const maxSlots = Math.max(
-      getCardCount('spiral', count),
-      getCardCount('field', count),
-      getCardCount('curve', count),
-      getCardCount('cloud', count),
-    )
+    const maxSlots = count
 
     const vp = { width: 1, height: 1 }
     const state = flowStateRef.current
@@ -546,7 +588,7 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
     const camera = { x: 0, y: 0, z: 1 }
     const scrollSpin = { speed: 0, target: 0, direction: 1 }
     const pointerNdc = { x: 0, y: 0 }
-    let curMode = 'curve'
+    let curMode = mode
     let fromPoses = hasMountedFlowRef.current ? null : 'hidden'
     hasMountedFlowRef.current = true
     let morphStart = 0
@@ -635,10 +677,7 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
       img.src = src
     })
 
-    const getPoseAt = (m, i) => {
-      const n = getCardCount(m, count)
-      return i < n ? POSES[m](i, n, state, vp) : { ...POSES[m](i % n, n, state, vp), alpha: 0 }
-    }
+    const getPoseAt = (m, i) => POSES[m](i, count, state, vp)
 
     const evalPose = (i) => {
       const target = getPoseAt(curMode, i)
@@ -653,7 +692,6 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
       )
     }
 
-    // Intro order sort by y
     const ys = Array.from({ length: maxSlots }, (_, i) => getPoseAt(curMode, i).y)
     const idxByY = ys.map((_, i) => i).sort((a, b) => ys[b] - ys[a])
     introOrder = Array(maxSlots)
@@ -775,7 +813,7 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
       scrollSpin.speed += (scrollSpin.target - scrollSpin.speed) * (1 - Math.pow(0.9, f60))
       state.travel -= scrollSpin.speed * f60
       if (Math.abs(scrollSpin.target) < 0.002) {
-        scrollSpin.target = curMode !== 'spiral' || reducedMotion ? 0 : 0.002 * scrollSpin.direction
+        scrollSpin.target = curMode !== 'spiral' || reducedMotion || count <= 1 ? 0 : 0.002 * scrollSpin.direction
       }
       scrollSpin.target *= Math.pow(0.9, f60)
       state.loop += (targetLoop - state.loop) * (1 - Math.exp(-3.5 * dt))
@@ -801,7 +839,7 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
 
       const drawList = []
       for (let i = 0; i < maxSlots; i++) {
-        const card = cards[i % count]
+        const card = cards[i]
         const pose = evalPose(i)
         if (pose.alpha <= 0.002) continue
         const reveal =
@@ -849,6 +887,16 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
       hitBoxesRef.current = boxes
     }
 
+    engineRef.current = {
+      setMode: (nextMode) => {
+        if (nextMode === curMode) return
+        fromPoses = Array.from({ length: maxSlots }, (_, i) => evalPose(i))
+        curMode = nextMode
+        morphStart = elapsedTotal
+        for (const k of Object.keys(vel)) vel[k] = 0
+      },
+    }
+
     rafId = requestAnimationFrame(frame)
 
     return () => {
@@ -874,13 +922,16 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mediaSignature])
 
+  useEffect(() => {
+    engineRef.current?.setMode(mode)
+  }, [mode])
+
   const handleCanvasClick = (e) => {
     if (dragDistRef.current > 8) return
     const rect = canvasRef.current?.getBoundingClientRect()
     if (!rect) return
     const x = e.clientX - rect.left
     const y = e.clientY - rect.top
-    // Check frontmost rendered cards first
     const list = hitBoxesRef.current
     for (let i = list.length - 1; i >= 0; i--) {
       const b = list[i]
@@ -939,7 +990,56 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
               WebGL2 unavailable — switch to Grid or Map above.
             </div>
           )}
-          <div className="imprints-flow-click-hint caption" style={{ bottom: 'var(--space-16)' }}>
+          <div className="shot-flow-modes">
+            <div
+              className="shot-switch"
+              data-ready={modePill.ready ? '' : undefined}
+              role="group"
+              aria-label="Flow layout"
+              style={{
+                '--shot-switch-pill-x': `${modePill.x}px`,
+                '--shot-switch-pill-width': `${modePill.width}px`,
+              }}
+            >
+              <span
+                className="shot-switch-pill"
+                data-hidden={!modePill.ready ? '' : undefined}
+                aria-hidden="true"
+              />
+              {FLOW_MODES.map((m) => (
+                <button
+                  key={m.id}
+                  ref={(el) => {
+                    modeRefs.current[m.id] = el
+                  }}
+                  type="button"
+                  className="shot-switch-item label"
+                  data-selected={mode === m.id ? '' : undefined}
+                  aria-pressed={mode === m.id}
+                  onClick={() => setMode(m.id)}
+                >
+                  <span className="shot-switch-text">{m.label}</span>
+                  <span className="shot-switch-roll" aria-hidden="true">
+                    <span className="shot-switch-roll-row">
+                      {m.label.split('').map((c, i) => (
+                        <span key={i} className="shot-switch-letter" style={{ '--letter-index': i }}>
+                          {c}
+                        </span>
+                      ))}
+                    </span>
+                    <span className="shot-switch-roll-row">
+                      {m.label.split('').map((c, i) => (
+                        <span key={i} className="shot-switch-letter" style={{ '--letter-index': i }}>
+                          {c}
+                        </span>
+                      ))}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="imprints-flow-click-hint caption">
             Drag or scroll · Click a memory to open
           </div>
         </>

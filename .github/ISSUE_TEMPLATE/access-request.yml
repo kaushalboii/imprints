@@ -1,0 +1,38 @@
+name: Request Vault Access
+description: Request a private Imprints memory space from M Kaushal Maran
+title: "[Access Request] "
+labels: ["access-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Submit this form to request your own isolated private space in **Imprints**. Kaushal will receive a GitHub notification and email, and can provision your username & temporary password.
+  - type: input
+    id: name
+    attributes:
+      label: Your Name
+      placeholder: e.g. Arjun Kumar
+    validations:
+      required: true
+  - type: input
+    id: username
+    attributes:
+      label: Preferred Vault Username
+      description: Lowercase letters, numbers, hyphens, or underscores
+      placeholder: e.g. arjun
+    validations:
+      required: true
+  - type: input
+    id: contact
+    attributes:
+      label: Email or Contact Handle (to receive your credentials)
+      placeholder: e.g. you@example.com
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: Message / Purpose
+      placeholder: Let Kaushal know how you plan to use your private Imprints archive.
+    validations:
+      required: false
