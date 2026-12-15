@@ -140,11 +140,92 @@ html, body {
   opacity: 1;
   box-shadow: 0 0 8px rgba(34, 197, 94, 0.7);
 }
+@media (max-width: 1200px) {
+  .shot-chrome:has(.shot-about-open) .shot-chrome-nav,
+  .shot-chrome:has(.shot-about-open) .imprints-session-pill {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+@media (max-width: 768px) {
+  .imprints-flow-click-hint { display: none; }
+  .shot-chrome .shortcut,
+  .shot-chrome-corner .shortcut { display: none; }
+}
 @media (max-width: 640px) {
+  html, body {
+    overflow-x: clip;
+  }
+  .shot-chrome {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-8);
+    padding: var(--space-12);
+  }
+  .shot-chrome-title {
+    width: 100%;
+  }
+  .shot-about {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .shot-chrome-nav {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .shot-switch {
+    --shot-switch-height: 36px;
+  }
+  .shot-switch-item {
+    padding: 0 11px;
+    font-size: 13px;
+  }
+  .button-custom.shot-about-trigger {
+    --button-custom-height: 36px;
+  }
+  .shot-chrome-social {
+    width: 36px;
+    height: 36px;
+  }
+  .shot-chrome-corner {
+    left: var(--space-12);
+    bottom: var(--space-12);
+    gap: 6px;
+  }
+  .site-theme-switch.shot-chrome-theme {
+    --site-theme-switch-segment: 36px;
+  }
+  .shot-flow-modes {
+    right: var(--space-12);
+    bottom: var(--space-12);
+  }
+  .shot-grid-content {
+    padding-top: 112px;
+    padding-bottom: 128px;
+  }
+  .shot-grid-bar {
+    right: var(--space-12);
+    bottom: var(--space-12);
+    max-width: calc(100vw - 110px);
+  }
+  .imprints-session-pill {
+    height: 36px;
+    padding: 0 11px;
+    max-width: calc(100vw - 148px);
+  }
   .imprints-session-label {
-    max-width: 112px;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .imprints-modal-backdrop {
+    padding: var(--space-12);
+  }
+  .imprints-modal-panel {
+    padding: var(--space-16);
+    max-height: calc(100dvh - 24px);
+    border-radius: var(--radius-20);
+  }
+  .imprints-form-grid {
+    grid-template-columns: 1fr;
   }
 }
 .shot-card-media {
@@ -444,7 +525,7 @@ html, body {
   border-top: var(--stroke-components) solid color-mix(in srgb, var(--neutral-border-components) 60%, transparent);
 }
 @media (max-width: 768px) {
-  .imprints-flow-click-hint { display: none; }
+  /* mobile overrides moved cleanly below */
 }
 @keyframes imprintsFadeIn {
   from { opacity: 0; transform: translateY(8px); }

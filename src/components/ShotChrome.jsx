@@ -80,8 +80,16 @@ export default function ShotChrome({
       setSwitchReady(true)
     }
     measure()
+    let ro
+    if (typeof ResizeObserver !== 'undefined' && switchRef.current) {
+      ro = new ResizeObserver(measure)
+      ro.observe(switchRef.current)
+    }
     window.addEventListener('resize', measure)
-    return () => window.removeEventListener('resize', measure)
+    return () => {
+      ro?.disconnect()
+      window.removeEventListener('resize', measure)
+    }
   }, [activeView])
 
   useEffect(() => {
@@ -355,15 +363,7 @@ export default function ShotChrome({
                   <div className="shot-about-author-text">
                     <span className="label strong">M Kaushal Maran</span>
                     <span className="caption" style={{ opacity: 0.6 }}>
-                      Imprints · MIT License · Design inspired by{' '}
-                      <a
-                        href="https://nero.lorenzobocchi.com/"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="shot-about-company"
-                      >
-                        Nero by Lorenzo Bocchi
-                      </a>
+                      Imprints · Private Visual Journal · MIT License
                     </span>
                   </div>
                 </div>

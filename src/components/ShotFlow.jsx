@@ -491,8 +491,17 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
       setModePill({ x: btn.offsetLeft, width: btn.offsetWidth, ready: true })
     }
     updatePill()
+    const parent = modeRefs.current[mode]?.parentElement
+    let ro
+    if (typeof ResizeObserver !== 'undefined' && parent) {
+      ro = new ResizeObserver(updatePill)
+      ro.observe(parent)
+    }
     window.addEventListener('resize', updatePill)
-    return () => window.removeEventListener('resize', updatePill)
+    return () => {
+      ro?.disconnect()
+      window.removeEventListener('resize', updatePill)
+    }
   }, [mode, shots.length])
 
   useEffect(() => {
