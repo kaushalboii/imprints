@@ -615,17 +615,17 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
     let lastNow = performance.now()
     let projMat = new Float32Array(16)
 
-    const tintCanvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
     const syncBackTint = () => {
-      const bg = getComputedStyle(canvas).getPropertyValue('--neutral-surface-background').trim()
-      if (!tintCanvas || !bg) return
-      tintCanvas.clearRect(0, 0, 1, 1)
-      tintCanvas.fillStyle = '#000'
-      tintCanvas.fillStyle = bg
-      tintCanvas.fillRect(0, 0, 1, 1)
-      const [r, g, b] = tintCanvas.getImageData(0, 0, 1, 1).data
+      const probe = document.createElement('span')
+      probe.style.backgroundColor = 'var(--neutral-surface-background)'
+      probe.style.display = 'none'
+      ;(canvas.parentElement || document.body).appendChild(probe)
+      const rgb = getComputedStyle(probe).backgroundColor
+      probe.remove()
+      const m = rgb.match(/\d+(\.\d+)?/g)
+      if (!m || m.length < 3) return
       gl.useProgram(prog)
-      gl.uniform3f(u.backTint, r / 255, g / 255, b / 255)
+      gl.uniform3f(u.backTint, Number(m[0]) / 255, Number(m[1]) / 255, Number(m[2]) / 255)
     }
     syncBackTint()
 

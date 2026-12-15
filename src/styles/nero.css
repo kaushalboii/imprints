@@ -322,6 +322,8 @@ html, body {
   gap: var(--space-12);
 }
 .imprints-modal-close {
+  position: relative;
+  z-index: 15;
   width: var(--core-32);
   height: var(--core-32);
   border-radius: var(--radius-full);
@@ -331,6 +333,7 @@ html, body {
   display: grid;
   place-items: center;
   cursor: pointer;
+  touch-action: manipulation;
   flex: none;
 }
 .imprints-dropzone {

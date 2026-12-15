@@ -152,15 +152,18 @@ export default function ServerConnectOverlay({
           <button
             type="button"
             className="imprints-modal-close"
-            onClick={() => !busy && onClose()}
+            onClick={(e) => {
+              e.stopPropagation()
+              onClose()
+            }}
             aria-label="Close"
-            style={{ position: 'absolute', top: 16, right: 16 }}
+            style={{ position: 'absolute', top: 14, right: 14, zIndex: 20 }}
           >
             ✕
           </button>
         )}
 
-        <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 4, opacity: 0.92 }}>
+        <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 4, opacity: 0.92, pointerEvents: 'none' }}>
           <HugeWord word="imprints" enter style={{ '--huge-height': '38px' }} />
         </div>
 
