@@ -360,10 +360,11 @@ export default function ServerConnectOverlay({
               />
             </div>
             <div className="imprints-field">
-              <label>Email or GitHub Handle</label>
+              <label>Your Email (to receive your login)</label>
               <input
+                type="email"
                 className="imprints-input"
-                placeholder="you@example.com or @handle"
+                placeholder="you@example.com"
                 value={reqContact}
                 onChange={(e) => setReqContact(e.target.value)}
                 required
@@ -406,30 +407,41 @@ export default function ServerConnectOverlay({
         {tab === 'request' && reqResult && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, textAlign: 'center' }}>
             <p className="body" style={{ fontSize: 'var(--size-small)', color: 'var(--neutral-content-body)', lineHeight: 1.5 }}>
-              {reqResult.notifiedViaGitHub
-                ? 'Your request was logged and Kaushal has been notified on GitHub & email.'
+              {reqResult.emailedOwner || reqResult.notifiedViaGitHub
+                ? 'Your request has been sent to Kaushal via email! Once approved, you will receive your username and password.'
                 : reqResult.savedOnServer
-                  ? 'Your request was saved on the server! Click below to send Kaushal an instant GitHub notification or email as well.'
-                  : 'Click below to send your access request directly via GitHub notification or email so Kaushal can provision your space.'}
+                  ? 'Your request was saved on the server. Click below to send an email directly to Kaushal as well (no GitHub needed).'
+                  : 'Click below to email your request directly to Kaushal (no GitHub account needed).'}
             </p>
             <div style={{ display: 'flex', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
               <a
-                href={reqResult.githubIssueUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+                href={reqResult.mailtoUrl}
                 className="imprints-pill-btn imprints-pill-btn-primary"
                 style={{ textDecoration: 'none' }}
               >
-                Notify via GitHub
+                Send Email to Kaushal
               </a>
-              <a
-                href={reqResult.mailtoUrl}
+              <button
+                type="button"
                 className="imprints-pill-btn"
-                style={{ textDecoration: 'none' }}
+                onClick={() => {
+                  navigator.clipboard?.writeText(reqResult.copyText || '').catch(() => {})
+                  setStatus('Copied request details!')
+                  setTimeout(() => setStatus(''), 2000)
+                }}
               >
-                Send Email
-              </a>
+                Copy Details
+              </button>
             </div>
+            <a
+              href={reqResult.githubIssueUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="caption"
+              style={{ color: 'var(--neutral-content-support)', textDecoration: 'underline' }}
+            >
+              Have GitHub? Send via GitHub Issue instead
+            </a>
           </div>
         )}
 

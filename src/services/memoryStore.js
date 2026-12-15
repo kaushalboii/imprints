@@ -379,9 +379,10 @@ export async function requestVaultAccess({ name, contact, desiredUsername, reaso
   const mailtoUrl = `mailto:kaushalmaranm@gmail.com?subject=${encodeURIComponent(issueTitle)}&body=${encodeURIComponent(issueBody)}`
 
   let savedOnServer = false
+  let emailedOwner = false
   let notifiedViaGitHub = false
   try {
-    onStatus?.('Sending request to Kaushal...')
+    onStatus?.('Sending access request...')
     await wakeRemoteServer({ onStatus })
     const res = await remoteFetch(
       '/api/access-requests',
@@ -400,6 +401,7 @@ export async function requestVaultAccess({ name, contact, desiredUsername, reaso
     if (res.ok) {
       const data = await res.json()
       savedOnServer = true
+      emailedOwner = Boolean(data?.emailedOwner)
       notifiedViaGitHub = Boolean(data?.notifiedViaGitHub)
     } else if (res.status === 429) {
       const data = await res.json().catch(() => ({}))
@@ -412,7 +414,9 @@ export async function requestVaultAccess({ name, contact, desiredUsername, reaso
   return {
     ok: true,
     savedOnServer,
+    emailedOwner,
     notifiedViaGitHub,
+    copyText: issueBody,
     githubIssueUrl,
     mailtoUrl,
   }

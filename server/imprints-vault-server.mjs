@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import tls from 'node:tls'
 
 const PORT = Number(process.env.PORT || 4545)
 const HOST = process.env.HOST || '0.0.0.0'
@@ -15,6 +16,12 @@ const MAX_BODY_BYTES = Number(process.env.MAX_BODY_BYTES || 64 * 1024 * 1024)
 const SESSION_TTL_MS = Number(process.env.SESSION_TTL_MS || 6 * 60 * 60 * 1000)
 const GITHUB_REPO = process.env.GITHUB_NOTIFY_REPO || 'kaushalboii/imprints'
 const GITHUB_NOTIFY_TOKEN = (process.env.GITHUB_NOTIFY_TOKEN || '').trim()
+const NOTIFY_EMAIL = (process.env.NOTIFY_EMAIL || 'kaushalmaranm@gmail.com').trim()
+const SMTP_HOST = (process.env.SMTP_HOST || 'smtp.gmail.com').trim()
+const SMTP_PORT = Number(process.env.SMTP_PORT || 465)
+const SMTP_USER = (process.env.SMTP_USER || '').trim()
+const SMTP_PASS = (process.env.SMTP_PASS || '').trim()
+const RESEND_API_KEY = (process.env.RESEND_API_KEY || '').trim()
 
 const DEFAULT_ORIGINS = [
   'https://kaushalboii.github.io',
@@ -342,6 +349,145 @@ function readJsonBody(req) {
   })
 }
 
+function sendSmtpEmail({ host, port, user, pass, to, subject, text, rejectUnauthorized = true }) {
+  return new Promise((resolve, reject) => {
+    const socket = tls.connect({ host, port, rejectUnauthorized }, () => {})
+    socket.setTimeout(15000, () => {
+      socket.destroy()
+      reject(new Error('SMTP timeout'))
+    })
+
+    let buf = ''
+    let step = 0
+    const sendCmd = (line) => socket.write(`${line}\r\n`)
+
+    const bodyLines = [
+      `From: Imprints Vault <${user}>`,
+      `To: <${to}>`,
+      `Subject: ${subject}`,
+      `MIME-Version: 1.0`,
+      `Content-Type: text/plain; charset=UTF-8`,
+      ``,
+      text.replace(/^\./gm, '..'),
+      `.`,
+    ].join('\r\n')
+
+    const onLine = (fullMsg) => {
+      const code = Number(fullMsg.slice(0, 3))
+      if (code >= 400) {
+        socket.destroy()
+        reject(new Error(`SMTP error ${code}: ${fullMsg.trim()}`))
+        return
+      }
+      if (step === 0 && code === 220) {
+        step = 1
+        sendCmd('EHLO imprints.local')
+      } else if (step === 1 && code === 250) {
+        step = 2
+        sendCmd('AUTH LOGIN')
+      } else if (step === 2 && code === 334) {
+        step = 3
+        sendCmd(Buffer.from(user).toString('base64'))
+      } else if (step === 3 && code === 334) {
+        step = 4
+        sendCmd(Buffer.from(pass).toString('base64'))
+      } else if (step === 4 && code === 235) {
+        step = 5
+        sendCmd(`MAIL FROM:<${user}>`)
+      } else if (step === 5 && code === 250) {
+        step = 6
+        sendCmd(`RCPT TO:<${to}>`)
+      } else if (step === 6 && (code === 250 || code === 251)) {
+        step = 7
+        sendCmd('DATA')
+      } else if (step === 7 && code === 354) {
+        step = 8
+        socket.write(`${bodyLines}\r\n`)
+      } else if (step === 8 && code === 250) {
+        step = 9
+        sendCmd('QUIT')
+        socket.end()
+        resolve(true)
+      }
+    }
+
+    let multiLine = ''
+    socket.on('data', (chunk) => {
+      buf += chunk.toString('utf8')
+      let idx
+      while ((idx = buf.indexOf('\n')) !== -1) {
+        const line = buf.slice(0, idx + 1)
+        buf = buf.slice(idx + 1)
+        multiLine += line
+        if (line.length >= 4 && line[3] === ' ') {
+          const completed = multiLine
+          multiLine = ''
+          onLine(completed)
+        }
+      }
+    })
+    socket.on('error', reject)
+  })
+}
+
+async function notifyOwnerByEmail(entry) {
+  const subject = `[Imprints] Vault Access Request from ${entry.name}`
+  const text = [
+    `New Imprints Private Space Access Request`,
+    ``,
+    `Name: ${entry.name}`,
+    `Preferred Username: ${entry.desiredUsername || '(not specified)'}`,
+    `Contact: ${entry.contact}`,
+    `Submitted: ${entry.createdAt}`,
+    ``,
+    `Message:`,
+    entry.reason || '(no message provided)',
+    ``,
+    `---`,
+    `To approve on kaushals-mini-server:`,
+    `DATA_DIR=${DATA_DIR} node ${DATA_DIR}/imprints-vault-server.mjs --add-user "${entry.desiredUsername || 'friend'}" "TEMP_PASSWORD"`,
+  ].join('\n')
+
+  if (RESEND_API_KEY && NOTIFY_EMAIL) {
+    try {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${RESEND_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: process.env.RESEND_FROM || 'Imprints Vault <onboarding@resend.dev>',
+          to: [NOTIFY_EMAIL],
+          subject,
+          text,
+        }),
+      })
+      if (res.ok) return true
+    } catch {
+      // fall through
+    }
+  }
+
+  if (SMTP_USER && SMTP_PASS && NOTIFY_EMAIL) {
+    try {
+      await sendSmtpEmail({
+        host: SMTP_HOST,
+        port: SMTP_PORT,
+        user: SMTP_USER,
+        pass: SMTP_PASS,
+        to: NOTIFY_EMAIL,
+        subject,
+        text,
+      })
+      return true
+    } catch (err) {
+      console.warn('[imprints-vault] SMTP email failed:', err?.message)
+    }
+  }
+  return false
+}
+
 async function notifyGitHubIssue(entry) {
   if (!GITHUB_NOTIFY_TOKEN) return false
   try {
@@ -474,8 +620,11 @@ const server = http.createServer(async (req, res) => {
       const list = await readAccessRequests()
       list.unshift(entry)
       await fsp.writeFile(ACCESS_REQUESTS_FILE, JSON.stringify(list.slice(0, 200), null, 2), { mode: 0o600 })
-      const notifiedViaGitHub = await notifyGitHubIssue(entry)
-      sendJson(res, 200, { ok: true, id: entry.id, notifiedViaGitHub })
+      const [emailedOwner, notifiedViaGitHub] = await Promise.all([
+        notifyOwnerByEmail(entry),
+        notifyGitHubIssue(entry),
+      ])
+      sendJson(res, 200, { ok: true, id: entry.id, emailedOwner, notifiedViaGitHub })
       return
     }
 
@@ -685,6 +834,7 @@ ensureStorage()
       console.log(`Imprints Vault Server listening on http://${HOST}:${PORT}`)
       console.log(`Persistent storage dir: ${DATA_DIR}`)
       console.log(`Password auth configured: ${passwordRecord ? 'yes' : 'no'}`)
+      console.log(`Email auto-notify configured: ${Boolean((SMTP_USER && SMTP_PASS) || RESEND_API_KEY) ? 'yes' : 'no'}`)
       console.log(`GitHub auto-notify configured: ${GITHUB_NOTIFY_TOKEN ? 'yes' : 'no'}`)
     })
   })
