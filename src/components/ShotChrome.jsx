@@ -163,6 +163,31 @@ export default function ShotChrome({
             onClick={() => setAboutOpen((v) => !v)}
           />
 
+          <button
+            type="button"
+            className={`imprints-session-pill ${vaultUnlocked ? 'is-unlocked' : 'is-locked'}`}
+            onClick={() => {
+              if (vaultUnlocked) {
+                setAboutOpen((v) => !v)
+              } else {
+                setAboutOpen(false)
+                onOpenUnlock?.()
+              }
+            }}
+            title={
+              vaultUnlocked
+                ? `Unlocked as ${remoteCfg.displayUser || 'Owner'} (${memoriesCount} memories synced)`
+                : 'Vault locked — viewing default sample images. Click to unlock.'
+            }
+          >
+            <span className="imprints-session-dot" aria-hidden="true" />
+            <span className="imprints-session-label">
+              {vaultUnlocked
+                ? `Unlocked · ${remoteCfg.displayUser || 'Owner'}`
+                : 'Locked · Samples'}
+            </span>
+          </button>
+
           <div className="shot-about-panel" aria-hidden={!aboutOpen}>
             <div className="shot-about-content">
               <div className="shot-about-item" style={{ '--about-index': 0 }}>
@@ -178,8 +203,8 @@ export default function ShotChrome({
                 </p>
                 <p className="body" style={{ color: 'var(--neutral-content-support)' }}>
                   {vaultUnlocked
-                    ? `Unlocked (${remoteCfg.space === 'owner' ? 'Owner Vault' : `@${remoteCfg.space.replace(/^user:/, '')}`}) — syncing ${memoriesCount} ${memoriesCount === 1 ? 'memory' : 'memories'} with your private server.`
-                    : `Viewing ${memoriesCount} default sample memories. Enter your vault password to access your private archive.`}
+                    ? `Unlocked as ${remoteCfg.displayUser || 'Owner'} — syncing ${memoriesCount} ${memoriesCount === 1 ? 'memory' : 'memories'} with your private server.`
+                    : `Locked — showing ${memoriesCount} default sample images only. Sign in with your username and password to view your private vault.`}
                 </p>
               </div>
 

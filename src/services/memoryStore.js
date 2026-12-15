@@ -59,6 +59,13 @@ export function clearSessionMediaCache() {
   mediaUrlCache.clear()
 }
 
+export function formatVaultUser(space) {
+  const clean = String(space || '').trim().replace(/^user:/, '')
+  if (!clean) return ''
+  if (clean === 'owner') return 'Owner'
+  return `@${clean}`
+}
+
 export function getRemoteVaultConfig() {
   const savedUrl = (sessionStorage.getItem(META_KEY_REMOTE_URL) || '').trim().replace(/\/+$/, '')
   const url = savedUrl || DEFAULT_REMOTE_URL
@@ -70,6 +77,7 @@ export function getRemoteVaultConfig() {
     url,
     token,
     space,
+    displayUser: formatVaultUser(space),
     instaboxApiKey,
     machineId,
     unlocked: Boolean(url && token),
@@ -453,7 +461,10 @@ export async function listMemories({ onStatus } = {}) {
   const res = await remoteFetch('/api/memories')
   if (res.status === 401) {
     sessionStorage.removeItem(META_KEY_REMOTE_TOKEN)
+    sessionStorage.removeItem(META_KEY_REMOTE_SPACE)
     localStorage.removeItem(META_KEY_REMOTE_TOKEN)
+    localStorage.removeItem(META_KEY_REMOTE_SPACE)
+    clearSessionMediaCache()
     throw new Error('AUTH_INVALID')
   }
   if (!res.ok) {

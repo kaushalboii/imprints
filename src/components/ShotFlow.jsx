@@ -103,35 +103,41 @@ const POSES = {
   },
   spiral(i, count, state, vp) {
     const u = spiralUnit(vp)
+    const aspectPad = (4 / 3) * 1.15
+    const curveVal = 1 / (((aspectPad * aspectPad) / 1.6) * u)
     if (count <= 1) {
+      const a = Math.PI / 2 + 0.25 * Math.sin(state.time * 0.7) - state.travel * 0.75
+      const halfA = (Math.PI / 2 - a) / 2
       return {
-        x: 0,
-        y: 0,
-        z: 1.6 * u,
-        q: IDENTITY_QUAT,
-        width: 1.55 * u,
-        curve: 0,
+        x: 1.35 * Math.cos(a) * u,
+        y: (0.12 * Math.sin(state.time * 0.9) - 0.1) * u,
+        z: 1.85 * Math.sin(a) * u,
+        q: [0, Math.sin(halfA), 0, Math.cos(halfA)],
+        width: 1.4 * u,
+        curve: curveVal,
         alpha: 1,
         shade: 1,
         fit: 1,
-        bend: 0,
-        smear: 0,
+        bend: 0.06 / u,
+        smear: 1,
         backAlpha: 1,
       }
     }
     const h = wrapMod(i + state.travel, count) - count / 2
-    const angle = 0.525 * h
-    const aspectPad = (4 / 3) * 1.15
+    const angleStep =
+      count < 10 ? Math.min(1.12, (Math.PI * 1.9) / count) : count <= 14 ? 0.58 : 0.525
+    const yStep = count < 10 ? Math.min(0.85, 4.6 / count) : count <= 14 ? 0.52 : 0.5
+    const angle = 2.0 + angleStep * h
     const halfA = (Math.PI / 2 - angle) / 2
     const s = Math.sin(halfA)
-    const fadeEdge = Math.min(2, count * 0.25)
+    const fadeEdge = count <= 3 ? 0 : Math.min(1.35, count * 0.18)
     return {
       x: 2 * Math.cos(angle) * u,
-      y: (0.5 * h - 1.4) * u,
+      y: (yStep * h - 0.2) * u,
       z: 2 * Math.sin(angle) * u,
       q: [0, s, 0, Math.cos(halfA)],
       width: 1.15 * u,
-      curve: 1 / (((aspectPad * aspectPad) / 1.6) * u),
+      curve: curveVal,
       alpha: count <= 3 ? 1 : smoothstep(count / 2, count / 2 - fadeEdge, Math.abs(h)),
       shade: 1,
       fit: 1,
@@ -810,12 +816,14 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
       }
 
       const f60 = 60 * dt
+      const idleSpin =
+        curMode !== 'spiral' || reducedMotion || count <= 1
+          ? 0
+          : 0.0085 * scrollSpin.direction
+      scrollSpin.target =
+        idleSpin + (scrollSpin.target - idleSpin) * Math.pow(0.92, f60)
       scrollSpin.speed += (scrollSpin.target - scrollSpin.speed) * (1 - Math.pow(0.9, f60))
       state.travel -= scrollSpin.speed * f60
-      if (Math.abs(scrollSpin.target) < 0.002) {
-        scrollSpin.target = curMode !== 'spiral' || reducedMotion || count <= 1 ? 0 : 0.002 * scrollSpin.direction
-      }
-      scrollSpin.target *= Math.pow(0.9, f60)
       state.loop += (targetLoop - state.loop) * (1 - Math.exp(-3.5 * dt))
       state.depth += (targetDepth - state.depth) * (1 - Math.pow(0.88, f60))
       state.targetLoop = targetLoop
