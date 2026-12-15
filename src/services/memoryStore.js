@@ -376,7 +376,7 @@ export async function requestVaultAccess({ name, contact, desiredUsername, reaso
     .join('\n')
 
   const githubIssueUrl = `https://github.com/kaushalboii/imprints/issues/new?title=${encodeURIComponent(issueTitle)}&body=${encodeURIComponent(issueBody)}&labels=access-request`
-  const mailtoUrl = `mailto:kaushalmaranm@gmail.com?subject=${encodeURIComponent(issueTitle)}&body=${encodeURIComponent(issueBody)}`
+  const mailtoUrl = `mailto:kaushal.work.0809@gmail.com?subject=${encodeURIComponent(issueTitle)}&body=${encodeURIComponent(issueBody)}`
 
   let savedOnServer = false
   let emailedOwner = false
