@@ -535,7 +535,7 @@ export default function ShotViewer({
                   <MapView
                     markers={[{ ...shot, active: true }]}
                     center={[shot.longitude, shot.latitude]}
-                    zoom={2.4}
+                    zoom={1.85}
                     globe
                     interactive={false}
                     size="s"

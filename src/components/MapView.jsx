@@ -3,10 +3,15 @@ import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { WORLD_LAND_GEOJSON } from '../data/worldLand'
 
-function buildStyle(isDark) {
+const REMOTE_STYLES = {
+  dark: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+  light: 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json',
+}
+
+function buildOfflineStyle(isDark) {
   return {
     version: 8,
-    name: isDark ? 'Imprints Dark' : 'Imprints Light',
+    name: isDark ? 'Imprints Offline Dark' : 'Imprints Offline Light',
     sources: {
       land: {
         type: 'geojson',
@@ -18,7 +23,7 @@ function buildStyle(isDark) {
         id: 'background',
         type: 'background',
         paint: {
-          'background-color': isDark ? '#0e0e10' : '#f1f2f4',
+          'background-color': isDark ? '#0e0e10' : '#eef1f4',
         },
       },
       {
@@ -26,7 +31,7 @@ function buildStyle(isDark) {
         type: 'fill',
         source: 'land',
         paint: {
-          'fill-color': isDark ? '#1c1d20' : '#ffffff',
+          'fill-color': isDark ? '#1c1d21' : '#ffffff',
         },
       },
       {
@@ -34,18 +39,55 @@ function buildStyle(isDark) {
         type: 'line',
         source: 'land',
         paint: {
-          'line-color': isDark ? '#2d2e33' : '#d2d5d9',
-          'line-width': 0.9,
+          'line-color': isDark ? '#32343b' : '#cbd0d6',
+          'line-width': 1,
         },
       },
     ],
   }
 }
 
+function applyGlobeEffects(map, globe, isDark) {
+  if (globe && typeof map.setProjection === 'function') {
+    try {
+      map.setProjection({ type: 'globe' })
+    } catch {
+      // ignore if unsupported
+    }
+  }
+  if (globe && typeof map.setSky === 'function') {
+    try {
+      map.setSky(
+        isDark
+          ? {
+              'sky-color': '#090a0d',
+              'sky-horizon-blend': 0.35,
+              'horizon-color': '#1d2738',
+              'horizon-fog-blend': 0.5,
+              'fog-color': '#0e1116',
+              'fog-ground-blend': 0.25,
+              'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 0.85, 5, 0.45, 7, 0],
+            }
+          : {
+              'sky-color': '#e9edf2',
+              'sky-horizon-blend': 0.4,
+              'horizon-color': '#cbd8e8',
+              'horizon-fog-blend': 0.4,
+              'fog-color': '#eef2f6',
+              'fog-ground-blend': 0.2,
+              'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 0.75, 5, 0.35, 7, 0],
+            },
+      )
+    } catch {
+      // ignore if sky not supported
+    }
+  }
+}
+
 export default function MapView({
   markers = [],
   center = [77.6, 20.5],
-  zoom = 2.4,
+  zoom = 2.15,
   globe = false,
   interactive = true,
   theme = 'dark',
@@ -56,6 +98,7 @@ export default function MapView({
   const containerRef = useRef(null)
   const mapRef = useRef(null)
   const markerObjsRef = useRef([])
+  const fallbackUsedRef = useRef(false)
   const [hovered, setHovered] = useState(null)
   const [loaded, setLoaded] = useState(false)
   const isDark = theme === 'dark'
@@ -65,32 +108,36 @@ export default function MapView({
     const el = containerRef.current
     if (!el) return
     lastThemeRef.current = isDark
+    fallbackUsedRef.current = false
 
     let map
     try {
       map = new maplibregl.Map({
         container: el,
-        style: buildStyle(isDark),
+        style: isDark ? REMOTE_STYLES.dark : REMOTE_STYLES.light,
         center,
         zoom,
+        minZoom: globe ? 1.2 : 0.8,
+        maxZoom: 16,
         interactive,
         attributionControl: false,
         renderWorldCopies: !globe,
         dragRotate: interactive,
+        pitchWithRotate: interactive,
       })
 
       map.on('style.load', () => {
-        if (globe && typeof map.setProjection === 'function') {
-          try {
-            map.setProjection({ type: 'globe' })
-          } catch {
-            // fallback cleanly
-          }
-        }
+        applyGlobeEffects(map, globe, lastThemeRef.current)
         setLoaded(true)
       })
       map.on('load', () => setLoaded(true))
       map.on('movestart', () => setHovered(null))
+      map.on('error', (ev) => {
+        if (!fallbackUsedRef.current && ev?.error?.message?.includes('style')) {
+          fallbackUsedRef.current = true
+          map.setStyle(buildOfflineStyle(lastThemeRef.current))
+        }
+      })
 
       mapRef.current = map
     } catch (err) {
@@ -111,15 +158,10 @@ export default function MapView({
     const map = mapRef.current
     if (!map || lastThemeRef.current === isDark) return
     lastThemeRef.current = isDark
-    map.setStyle(buildStyle(isDark))
+    fallbackUsedRef.current = false
+    map.setStyle(isDark ? REMOTE_STYLES.dark : REMOTE_STYLES.light)
     map.once('style.load', () => {
-      if (globe && typeof map.setProjection === 'function') {
-        try {
-          map.setProjection({ type: 'globe' })
-        } catch {
-          // ignore
-        }
-      }
+      applyGlobeEffects(map, globe, isDark)
     })
   }, [isDark, globe])
 
@@ -160,6 +202,9 @@ export default function MapView({
       if (!isDark) {
         dot.style.backgroundColor = '#1a1a1b'
         dot.style.boxShadow = '0 0 8px 3px rgba(0,0,0,0.3)'
+      } else {
+        dot.style.backgroundColor = '#ffffff'
+        dot.style.boxShadow = '0 0 10px 3px rgba(237, 128, 8, 0.55)'
       }
       btn.appendChild(dot)
 
@@ -170,7 +215,7 @@ export default function MapView({
         })
       }
 
-      if (item.url && onSelectMarker) {
+      if ((item.thumbUrl || item.url) && onSelectMarker) {
         btn.addEventListener('mouseenter', () => {
           const rect = btn.getBoundingClientRect()
           const hostRect = containerRef.current?.getBoundingClientRect()

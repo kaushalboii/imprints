@@ -29,7 +29,7 @@ export default function ShotMap({ shots, theme, onSelectShot, onOpenUpload }) {
         <MapView
           markers={mappedShots}
           center={initialCenter}
-          zoom={2.35}
+          zoom={2.15}
           globe
           interactive
           theme={theme}

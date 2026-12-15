@@ -111,7 +111,7 @@ jobs:
           \`\`\`
 
           ### Highlights
-          - Three interactive spaces: **Flow** (WebGL2 Reel / Wall / Trail / Drift), **Grid** (multi-facet filters + mobile drawer), and **Map** (MapLibre GL 3D globe).
+          - **Flow** (3D WebGL2 Trail flight), **Grid** (multi-facet filters + mobile drawer), and **Map** (MapLibre GL 3D atmospheric vector globe with borders, labels & offline fallback).
           - Public 10-sample preview by default; password-gated private server vault unlock with \`scrypt\` verification, HMAC-signed session tokens, and automatic wake/sync.
           - Production bundle built with \`sourcemap: false\` and minified assets.
 

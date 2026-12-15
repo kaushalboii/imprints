@@ -2,13 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import HugeWord from './HugeWord'
 import ButtonCustom from './ButtonCustom'
 
-const FLOW_MODES = [
-  { id: 'spiral', label: 'Reel' },
-  { id: 'field', label: 'Wall' },
-  { id: 'curve', label: 'Trail' },
-  { id: 'cloud', label: 'Drift' },
-]
-
 const FOV = (40 * Math.PI) / 180
 const BASE_EXTRAS = { fit: 0, bend: 0, smear: 0, backAlpha: 0.25 }
 const IDENTITY_QUAT = [0, 0, 0, 1]
@@ -420,10 +413,8 @@ function projectCardCenter(pose, cardW, cardH, camera, projMat, vp) {
 
 export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenUpload }) {
   const canvasRef = useRef(null)
-  const engineRef = useRef(null)
   const hitBoxesRef = useRef([])
   const dragDistRef = useRef(0)
-  const modeRefs = useRef({})
   const cardsRef = useRef([])
   const hasMountedFlowRef = useRef(false)
   const flowStateRef = useRef({
@@ -439,8 +430,7 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
     targetLoop: 0,
     targetDepth: 0,
   })
-  const [mode, setMode] = useState('spiral')
-  const [modePill, setModePill] = useState({ x: 0, width: 0, ready: false })
+  const mode = 'curve'
   const [webglFailed, setWebglFailed] = useState(false)
 
   const mediaSignature = shots.map((s) => `${s.id}:${s.thumbUrl || s.url}`).join('|')
@@ -452,17 +442,6 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
       if (latest) card.shot = latest
     }
   }, [shots])
-
-  useEffect(() => {
-    const updatePill = () => {
-      const btn = modeRefs.current[mode]
-      if (!btn) return
-      setModePill({ x: btn.offsetLeft, width: btn.offsetWidth, ready: true })
-    }
-    updatePill()
-    window.addEventListener('resize', updatePill)
-    return () => window.removeEventListener('resize', updatePill)
-  }, [mode, shots.length])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -567,7 +546,7 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
     const camera = { x: 0, y: 0, z: 1 }
     const scrollSpin = { speed: 0, target: 0, direction: 1 }
     const pointerNdc = { x: 0, y: 0 }
-    let curMode = mode
+    let curMode = 'curve'
     let fromPoses = hasMountedFlowRef.current ? null : 'hidden'
     hasMountedFlowRef.current = true
     let morphStart = 0
@@ -870,16 +849,6 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
       hitBoxesRef.current = boxes
     }
 
-    engineRef.current = {
-      setMode: (nextMode) => {
-        if (nextMode === curMode) return
-        fromPoses = Array.from({ length: maxSlots }, (_, i) => evalPose(i))
-        curMode = nextMode
-        morphStart = elapsedTotal
-        for (const k of Object.keys(vel)) vel[k] = 0
-      },
-    }
-
     rafId = requestAnimationFrame(frame)
 
     return () => {
@@ -904,10 +873,6 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mediaSignature])
-
-  useEffect(() => {
-    engineRef.current?.setMode(mode)
-  }, [mode])
 
   const handleCanvasClick = (e) => {
     if (dragDistRef.current > 8) return
@@ -974,56 +939,7 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
               WebGL2 unavailable — switch to Grid or Map above.
             </div>
           )}
-          <div className="shot-flow-modes">
-            <div
-              className="shot-switch"
-              data-ready={modePill.ready ? '' : undefined}
-              role="group"
-              aria-label="Flow layout"
-              style={{
-                '--shot-switch-pill-x': `${modePill.x}px`,
-                '--shot-switch-pill-width': `${modePill.width}px`,
-              }}
-            >
-              <span
-                className="shot-switch-pill"
-                data-hidden={!modePill.ready ? '' : undefined}
-                aria-hidden="true"
-              />
-              {FLOW_MODES.map((m) => (
-                <button
-                  key={m.id}
-                  ref={(el) => {
-                    modeRefs.current[m.id] = el
-                  }}
-                  type="button"
-                  className="shot-switch-item label"
-                  data-selected={mode === m.id ? '' : undefined}
-                  aria-pressed={mode === m.id}
-                  onClick={() => setMode(m.id)}
-                >
-                  <span className="shot-switch-text">{m.label}</span>
-                  <span className="shot-switch-roll" aria-hidden="true">
-                    <span className="shot-switch-roll-row">
-                      {m.label.split('').map((c, i) => (
-                        <span key={i} className="shot-switch-letter" style={{ '--letter-index': i }}>
-                          {c}
-                        </span>
-                      ))}
-                    </span>
-                    <span className="shot-switch-roll-row">
-                      {m.label.split('').map((c, i) => (
-                        <span key={i} className="shot-switch-letter" style={{ '--letter-index': i }}>
-                          {c}
-                        </span>
-                      ))}
-                    </span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="imprints-flow-click-hint caption">
+          <div className="imprints-flow-click-hint caption" style={{ bottom: 'var(--space-16)' }}>
             Drag or scroll · Click a memory to open
           </div>
         </>

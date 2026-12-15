@@ -33,12 +33,12 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <strong>3D WebGL Flow — Reel Mode</strong><br />
-      <img src="docs/readme/flow-reel.png" alt="Imprints 3D WebGL Flow Reel Mode" />
+      <strong>3D WebGL Trail Flow</strong><br />
+      <img src="docs/readme/flow-trail.png" alt="Imprints 3D WebGL Trail Flow" />
     </td>
     <td width="50%" align="center">
-      <strong>3D WebGL Flow — Trail Mode</strong><br />
-      <img src="docs/readme/flow-trail.png" alt="Imprints 3D WebGL Flow Trail Mode" />
+      <strong>Interactive 3D Globe Map</strong><br />
+      <img src="docs/readme/map.png" alt="Imprints 3D Vector Globe Map" />
     </td>
   </tr>
   <tr>
@@ -52,13 +52,9 @@
     </td>
   </tr>
   <tr>
-    <td width="50%" align="center">
-      <strong>Interactive 3D Globe Map</strong><br />
-      <img src="docs/readme/map.png" alt="Imprints 3D Globe World Map" />
-    </td>
-    <td width="50%" align="center">
+    <td colspan="2" align="center">
       <strong>Password-Gated Private Vault Unlock</strong><br />
-      <img src="docs/readme/unlock.png" alt="Imprints Password Unlock Modal" />
+      <img src="docs/readme/unlock.png" alt="Imprints Password Unlock Modal" width="72%" />
     </td>
   </tr>
 </table>
@@ -68,9 +64,9 @@
 ## Features & Spaces
 
 ### 1. Three Interactive Spaces
-- **Flow (`#/`)** — Custom WebGL2 / GLSL ES 3.00 renderer (`src/components/ShotFlow.jsx`) with smooth morphing transitions across **Reel** (curved spiral with velocity smear), **Wall** (infinite parallax field), **Trail** (Lissajous curve flight path), and **Drift** (depth-sorted cloud).
+- **Flow (`#/`)** — Custom WebGL2 / GLSL ES 3.00 renderer (`src/components/ShotFlow.jsx`) with a continuous 3D Lissajous flight trail, velocity-reactive focal magnification, and smooth drag/scroll exploration.
 - **Grid (`#/grid`)** — Editorial 4-column responsive gallery (`src/components/ShotGrid.jsx`, `src/components/ShotCard.jsx`) with quantized 5-color pixelated canvas reveal placeholders, rolling memory counter, multi-facet filters (**Camera**, **Lens**, **Year**, **Place**) with live counts, disabled zero-match combinations, and a compact mobile accordion filter menu.
-- **Map (`#/map`)** — Offline-capable interactive **MapLibre GL** 3D globe (`src/components/ShotMap.jsx`, `src/components/MapView.jsx`) powered by bundled world landmass GeoJSON (`src/data/worldLand.js`), glowing memory pins, and hover thumbnail previews.
+- **Map (`#/map`)** — Interactive **MapLibre GL** 3D atmospheric globe (`src/components/ShotMap.jsx`, `src/components/MapView.jsx`) with full vector coastlines, country borders, labels, glowing memory pins, hover thumbnail previews, and offline GeoJSON fallback (`src/data/worldLand.js`).
 
 ### 2. Password-Gated Private Vault & Public Sample Mode
 - **Default Sample Preview**: Opening the site without unlocking displays 10 canvas-rendered sample memories across Flow, Grid, and Map — zero private data is exposed.
