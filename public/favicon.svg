@@ -1,17 +1,44 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="15" fill="#121214" />
-  <rect x="2" y="2" width="60" height="60" rx="13.5" fill="none" stroke="#2c2d32" stroke-width="1.5" />
-  <!-- Viewfinder corners -->
-  <path
-    d="M15 22v-5a2 2 0 0 1 2-2h5M42 15h5a2 2 0 0 1 2 2v5M49 42v5a2 2 0 0 1-2 2h-5M22 49h-5a2 2 0 0 1-2-2v-5"
-    fill="none"
-    stroke="#6c6f75"
-    stroke-width="2.4"
-    stroke-linecap="round"
-    stroke-linejoin="round"
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1b1c20" />
+      <stop offset="100%" stop-color="#0b0b0d" />
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffa940" />
+      <stop offset="100%" stop-color="#ed8008" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#bg)" />
+  <rect x="1.5" y="1.5" width="61" height="61" rx="14.5" fill="none" stroke="#2d2f36" stroke-width="1.5" />
+  <!-- Tilted depth memory frame (back) -->
+  <rect
+    x="14"
+    y="14"
+    width="26"
+    height="34"
+    rx="5.5"
+    transform="rotate(-11 27 31)"
+    fill="#282a30"
+    stroke="#4a4d57"
+    stroke-width="1.5"
   />
-  <!-- Imprints I monogram -->
-  <rect x="27" y="21" width="10" height="26" rx="2.5" fill="#fdfefe" />
-  <!-- Warm amber imprint dot -->
-  <circle cx="32" cy="14.5" r="3.5" fill="#ed8008" />
+  <!-- Crisp luminous front frame -->
+  <rect
+    x="22"
+    y="15"
+    width="27"
+    height="36"
+    rx="6"
+    transform="rotate(7 35.5 33)"
+    fill="#fdfefe"
+  />
+  <!-- Aperture / sun imprint core -->
+  <circle cx="35.5" cy="30" r="6.5" fill="url(#accent)" />
+  <path
+    d="M25.5 44.5l5.5-6.5 4.2 4.2 3.2-3.4 5.8 6.8z"
+    fill="#141417"
+    opacity="0.88"
+    transform="rotate(7 35.5 33)"
+  />
 </svg>

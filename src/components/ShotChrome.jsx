@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import ButtonCustom from './ButtonCustom'
-import { getRemoteVaultConfig, saveWakeSettings } from '../services/memoryStore'
+import { getRemoteVaultConfig } from '../services/memoryStore'
 
 const VIEWS = [
   { id: 'flow', label: 'Flow' },
@@ -58,10 +58,6 @@ export default function ShotChrome({
   const [pillMetrics, setPillMetrics] = useState({ x: 0, width: 0 })
   const [importStatus, setImportStatus] = useState('')
   const [remoteCfg, setRemoteCfg] = useState(getRemoteVaultConfig)
-  const [showWakeSettings, setShowWakeSettings] = useState(false)
-  const [instaboxKeyInput, setInstaboxKeyInput] = useState(() => getRemoteVaultConfig().instaboxApiKey)
-  const [machineIdInput, setMachineIdInput] = useState(() => getRemoteVaultConfig().machineId)
-  const [wakeStatus, setWakeStatus] = useState('')
   const aboutRef = useRef(null)
   const themeRef = useRef(null)
   const importRef = useRef(null)
@@ -127,23 +123,6 @@ export default function ShotChrome({
       window.removeEventListener('keydown', onKey)
     }
   }, [effectiveTheme, modalOpen, vaultUnlocked, onChangeTheme, onOpenUpload, onOpenUnlock, onLockVault])
-
-  const handleSaveWakeKey = (e) => {
-    e.preventDefault()
-    try {
-      const saved = saveWakeSettings({
-        url: remoteCfg.url,
-        instaboxApiKey: instaboxKeyInput,
-        machineId: machineIdInput,
-      })
-      setRemoteCfg(saved)
-      setShowWakeSettings(false)
-      setWakeStatus(saved.instaboxApiKey ? 'InstaBox auto-wake API key saved' : 'InstaBox API key cleared')
-      setTimeout(() => setWakeStatus(''), 2500)
-    } catch (err) {
-      setWakeStatus(err?.message || 'Could not save settings')
-    }
-  }
 
   const isLight = effectiveTheme === 'light'
   const highlightedLight = hoveredTheme ? hoveredTheme === 'light' : isLight
@@ -312,49 +291,9 @@ export default function ShotChrome({
 
               {vaultUnlocked && (
                 <div className="shot-about-item" style={{ '--about-index': 3 }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 420 }}>
-                    <span className="caption" style={{ color: 'var(--neutral-content-support)' }}>
-                      Private Server Storage (Auto-Wake & Auto-Sync Active)
-                    </span>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="imprints-pill-btn"
-                        onClick={() => setShowWakeSettings((v) => !v)}
-                      >
-                        {showWakeSettings
-                          ? 'Hide Auto-Wake Key'
-                          : remoteCfg.instaboxApiKey
-                            ? 'Auto-Wake Key Set'
-                            : 'Add Auto-Wake Key'}
-                      </button>
-                    </div>
-                    {showWakeSettings && (
-                      <form onSubmit={handleSaveWakeKey} style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
-                        <input
-                          type="password"
-                          className="imprints-input"
-                          placeholder="InstaBox API Key (ibk_...)"
-                          value={instaboxKeyInput}
-                          onChange={(e) => setInstaboxKeyInput(e.target.value)}
-                        />
-                        <input
-                          className="imprints-input"
-                          placeholder="Machine ID (m_...)"
-                          value={machineIdInput}
-                          onChange={(e) => setMachineIdInput(e.target.value)}
-                        />
-                        <button type="submit" className="imprints-pill-btn imprints-pill-btn-primary" style={{ alignSelf: 'flex-start' }}>
-                          Save Auto-Wake Key
-                        </button>
-                      </form>
-                    )}
-                    {wakeStatus && (
-                      <span className="caption" style={{ color: 'var(--neutral-content-support)' }}>
-                        {wakeStatus}
-                      </span>
-                    )}
-                  </div>
+                  <span className="caption" style={{ color: 'var(--neutral-content-support)' }}>
+                    Private Server Storage · Auto-Sync Active
+                  </span>
                 </div>
               )}
 
