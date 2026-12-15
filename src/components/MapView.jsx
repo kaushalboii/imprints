@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { WORLD_LAND_GEOJSON } from '../data/worldLand'
+import ProtectedPhoto from './ProtectedPhoto'
 
 const REMOTE_STYLES = {
   dark: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
@@ -215,7 +216,7 @@ export default function MapView({
         })
       }
 
-      if ((item.thumbUrl || item.url) && onSelectMarker) {
+      if ((item.thumbBitmap || item.thumbUrl || item.url) && onSelectMarker) {
         btn.addEventListener('mouseenter', () => {
           const rect = btn.getBoundingClientRect()
           const hostRect = containerRef.current?.getBoundingClientRect()
@@ -250,9 +251,9 @@ export default function MapView({
             top: hovered.y,
           }}
         >
-          <img
+          <ProtectedPhoto
+            shot={hovered.item}
             className="map-view-preview-image"
-            src={hovered.item.thumbUrl || hovered.item.url}
             alt={hovered.item.title || ''}
           />
           {(hovered.item.title || hovered.item.place) && (

@@ -15,12 +15,14 @@ const LEGACY_DB_NAME = 'imprints_private_vault'
 const META_KEY_REMOTE_URL = 'imprints_remote_url_v1'
 const META_KEY_REMOTE_TOKEN = 'imprints_remote_token_v1'
 const META_KEY_REMOTE_SPACE = 'imprints_remote_space_v1'
+const META_KEY_MEDIA_KEY = 'imprints_media_key_v1'
 const META_KEY_INSTABOX_KEY = 'imprints_instabox_key_v1'
 const META_KEY_MACHINE_ID = 'imprints_instabox_machine_v1'
 
-// Session-only in-memory caches (never written to browser disk)
-const mediaUrlCache = new Map()
-const mediaDataUrlPending = new Map()
+// Session-only in-memory ImageBitmap caches (zero blob: URLs, never written to disk)
+const mediaBitmapCache = new Map()
+const mediaBitmapPending = new Map()
+let cachedCryptoKey = { rawB64: '', key: null }
 let cachedSamples = null
 
 export function listSampleMemories() {
@@ -41,6 +43,7 @@ export function purgeLocalIndexedDb() {
     localStorage.removeItem(META_KEY_REMOTE_TOKEN)
     localStorage.removeItem(META_KEY_REMOTE_URL)
     localStorage.removeItem(META_KEY_REMOTE_SPACE)
+    localStorage.removeItem(META_KEY_MEDIA_KEY)
     localStorage.removeItem(META_KEY_INSTABOX_KEY)
     localStorage.removeItem(META_KEY_MACHINE_ID)
   } catch {
@@ -49,14 +52,16 @@ export function purgeLocalIndexedDb() {
 }
 
 export function clearSessionMediaCache() {
-  for (const blobUrl of mediaUrlCache.values()) {
+  for (const bmp of mediaBitmapCache.values()) {
     try {
-      URL.revokeObjectURL(blobUrl)
+      bmp?.close?.()
     } catch {
       // ignore
     }
   }
-  mediaUrlCache.clear()
+  mediaBitmapCache.clear()
+  mediaBitmapPending.clear()
+  cachedCryptoKey = { rawB64: '', key: null }
 }
 
 export function formatVaultUser(space) {
@@ -71,16 +76,18 @@ export function getRemoteVaultConfig() {
   const url = savedUrl || DEFAULT_REMOTE_URL
   const token = (sessionStorage.getItem(META_KEY_REMOTE_TOKEN) || '').trim()
   const space = (sessionStorage.getItem(META_KEY_REMOTE_SPACE) || '').trim()
+  const mediaKey = (sessionStorage.getItem(META_KEY_MEDIA_KEY) || '').trim()
   const instaboxApiKey = (sessionStorage.getItem(META_KEY_INSTABOX_KEY) || '').trim()
   const machineId = (sessionStorage.getItem(META_KEY_MACHINE_ID) || DEFAULT_MACHINE_ID).trim()
   return {
     url,
     token,
     space,
+    mediaKey,
     displayUser: formatVaultUser(space),
     instaboxApiKey,
     machineId,
-    unlocked: Boolean(url && token),
+    unlocked: Boolean(url && token && mediaKey),
   }
 }
 
@@ -119,6 +126,7 @@ export function lockServerVault() {
   }
   sessionStorage.removeItem(META_KEY_REMOTE_TOKEN)
   sessionStorage.removeItem(META_KEY_REMOTE_SPACE)
+  sessionStorage.removeItem(META_KEY_MEDIA_KEY)
   sessionStorage.removeItem(META_KEY_REMOTE_URL)
   sessionStorage.removeItem(META_KEY_INSTABOX_KEY)
   sessionStorage.removeItem(META_KEY_MACHINE_ID)
@@ -247,17 +255,49 @@ async function remoteFetch(reqPath, options = {}, overrideCfg = null) {
   }
 }
 
-async function fetchMediaBlobUrl(mediaPath, overrideCfg = null) {
-  if (!mediaPath) return ''
-  const cached = mediaUrlCache.get(mediaPath)
+async function getSessionAesKey(mediaKeyB64) {
+  if (!mediaKeyB64) throw new Error('Missing session encryption key')
+  if (cachedCryptoKey.rawB64 === mediaKeyB64 && cachedCryptoKey.key) {
+    return cachedCryptoKey.key
+  }
+  const bin = atob(mediaKeyB64)
+  const raw = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) raw[i] = bin.charCodeAt(i)
+  const key = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['decrypt'])
+  cachedCryptoKey = { rawB64: mediaKeyB64, key }
+  return key
+}
+
+async function fetchMediaBlob(mediaPath, overrideCfg = null) {
+  const cfg = overrideCfg || getRemoteVaultConfig()
+  const res = await remoteFetch(
+    mediaPath,
+    { headers: { 'X-Imprints-Enc': '1' } },
+    cfg,
+  )
+  if (!res.ok) throw new Error(`Failed loading media (${res.status})`)
+  const buf = await res.arrayBuffer()
+  const ctype = (res.headers.get('content-type') || '').toLowerCase()
+  if (ctype.includes('application/octet-stream')) {
+    if (buf.byteLength <= 28) throw new Error('Invalid encrypted media payload')
+    const key = await getSessionAesKey(cfg.mediaKey)
+    const iv = new Uint8Array(buf, 0, 12)
+    const cipherAndTag = buf.slice(12)
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipherAndTag)
+    return new Blob([plain])
+  }
+  return new Blob([buf], { type: ctype || 'image/webp' })
+}
+
+async function fetchMediaBitmap(mediaPath, overrideCfg = null) {
+  if (!mediaPath) return null
+  const cached = mediaBitmapCache.get(mediaPath)
   if (cached) return cached
 
-  const res = await remoteFetch(mediaPath, {}, overrideCfg)
-  if (!res.ok) throw new Error(`Failed loading media (${res.status})`)
-  const blob = await res.blob()
-  const blobUrl = URL.createObjectURL(blob)
-  mediaUrlCache.set(mediaPath, blobUrl)
-  return blobUrl
+  const blob = await fetchMediaBlob(mediaPath, overrideCfg)
+  const bitmap = await createImageBitmap(blob)
+  mediaBitmapCache.set(mediaPath, bitmap)
+  return bitmap
 }
 
 function blobToDataUrl(blob) {
@@ -271,9 +311,8 @@ function blobToDataUrl(blob) {
 
 async function fetchMediaDataUrl(mediaPath) {
   if (!mediaPath) return ''
-  const res = await remoteFetch(mediaPath)
-  if (!res.ok) throw new Error(`Media fetch failed (${res.status})`)
-  return blobToDataUrl(await res.blob())
+  const blob = await fetchMediaBlob(mediaPath)
+  return blobToDataUrl(blob)
 }
 
 async function hydrateServerMemories(rawList, onStatus) {
@@ -286,17 +325,17 @@ async function hydrateServerMemories(rawList, onStatus) {
     await Promise.all(
       slice.map(async (item, idx) => {
         const thumbPath = item.thumbPath || item.imagePath
-        let thumbUrl = ''
+        let thumbBitmap = null
         try {
-          thumbUrl = await fetchMediaBlobUrl(thumbPath)
+          thumbBitmap = await fetchMediaBitmap(thumbPath)
         } catch (err) {
           console.warn('Failed loading thumbnail for', item.id, err)
         }
-        const cachedFull = item.imagePath ? mediaUrlCache.get(item.imagePath) : null
         hydrated[start + idx] = {
           ...item,
-          thumbUrl,
-          url: cachedFull || thumbUrl,
+          thumbBitmap,
+          thumbUrl: '',
+          url: '',
         }
       }),
     )
@@ -309,17 +348,17 @@ async function hydrateServerMemories(rawList, onStatus) {
   return hydrated.filter(Boolean).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
 }
 
-export async function loadFullMediaUrl(shot) {
-  if (!shot?.imagePath) return shot?.url || ''
-  const cached = mediaUrlCache.get(shot.imagePath)
+export async function loadFullMediaBitmap(shot) {
+  if (!shot?.imagePath) return shot?.thumbBitmap || null
+  const cached = mediaBitmapCache.get(shot.imagePath)
   if (cached) return cached
-  if (mediaDataUrlPending.has(shot.imagePath)) {
-    return mediaDataUrlPending.get(shot.imagePath)
+  if (mediaBitmapPending.has(shot.imagePath)) {
+    return mediaBitmapPending.get(shot.imagePath)
   }
-  const p = fetchMediaBlobUrl(shot.imagePath).finally(() => {
-    mediaDataUrlPending.delete(shot.imagePath)
+  const p = fetchMediaBitmap(shot.imagePath).finally(() => {
+    mediaBitmapPending.delete(shot.imagePath)
   })
-  mediaDataUrlPending.set(shot.imagePath, p)
+  mediaBitmapPending.set(shot.imagePath, p)
   return p
 }
 
@@ -349,10 +388,12 @@ export async function unlockServerVault({ username, password, url, instaboxApiKe
   )
 
   let sessionToken = ''
+  let mediaKey = ''
   let space = cleanUser
   if (unlockRes.ok) {
     const data = await unlockRes.json()
     sessionToken = String(data?.token || '').trim()
+    mediaKey = String(data?.mediaKey || '').trim()
     space = String(data?.sub || cleanUser).trim()
   } else {
     let errMsg = `Unlock failed (HTTP ${unlockRes.status})`
@@ -365,12 +406,13 @@ export async function unlockServerVault({ username, password, url, instaboxApiKe
     throw new Error(errMsg)
   }
 
-  if (!sessionToken) {
-    throw new Error('Server did not return a valid session token')
+  if (!sessionToken || !mediaKey) {
+    throw new Error('Server did not return valid session encryption credentials')
   }
 
   sessionStorage.setItem(META_KEY_REMOTE_TOKEN, sessionToken)
   sessionStorage.setItem(META_KEY_REMOTE_SPACE, space)
+  sessionStorage.setItem(META_KEY_MEDIA_KEY, mediaKey)
   clearSessionMediaCache()
   return listMemories({ onStatus })
 }
@@ -462,8 +504,10 @@ export async function listMemories({ onStatus } = {}) {
   if (res.status === 401) {
     sessionStorage.removeItem(META_KEY_REMOTE_TOKEN)
     sessionStorage.removeItem(META_KEY_REMOTE_SPACE)
+    sessionStorage.removeItem(META_KEY_MEDIA_KEY)
     localStorage.removeItem(META_KEY_REMOTE_TOKEN)
     localStorage.removeItem(META_KEY_REMOTE_SPACE)
+    localStorage.removeItem(META_KEY_MEDIA_KEY)
     clearSessionMediaCache()
     throw new Error('AUTH_INVALID')
   }

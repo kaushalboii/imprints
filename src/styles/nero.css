@@ -237,6 +237,12 @@ html, body {
   object-fit: cover;
   display: block;
 }
+.imprints-protected-canvas {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+  touch-action: manipulation;
+}
 .shot-map-mask.is-revealed {
   visibility: visible;
   transform: scale(1);

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatCoords, formatShotDateFull, hasCoords } from '../utils/formatters'
 import { geocodePlaceName } from '../utils/geocode'
-import { loadFullMediaUrl } from '../services/memoryStore'
+import { loadFullMediaBitmap } from '../services/memoryStore'
 import MapView from './MapView'
+import ProtectedPhoto from './ProtectedPhoto'
 
 function computeTargetPhotoRect(shot) {
   const vw = window.innerWidth
@@ -120,7 +121,7 @@ export default function ShotViewer({
   const [editing, setEditing] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [imageLoaded, setImageLoaded] = useState(false)
-  const [fullSrc, setFullSrc] = useState(shot?.url || '')
+  const [fullBitmap, setFullBitmap] = useState(shot?.thumbBitmap || null)
   const [pinHint, setPinHint] = useState('')
   const [draft, setDraft] = useState({})
   const [targetRect, setTargetRect] = useState(() => computeTargetPhotoRect(shot))
@@ -129,12 +130,12 @@ export default function ShotViewer({
 
   useEffect(() => {
     let active = true
-    setFullSrc(shot?.url || '')
+    setFullBitmap(shot?.thumbBitmap || null)
     setImageLoaded(false)
     if (shot?.imagePath) {
-      loadFullMediaUrl(shot)
+      loadFullMediaBitmap(shot)
         .then((resolved) => {
-          if (active && resolved) setFullSrc(resolved)
+          if (active && resolved) setFullBitmap(resolved)
         })
         .catch(() => {})
     }
@@ -312,19 +313,12 @@ export default function ShotViewer({
           borderRadius: 'var(--radius-8)',
         }}
       >
-        {shot.thumbUrl && shot.thumbUrl !== fullSrc && (
-          <img
-            className="shot-viewer-placeholder"
-            src={shot.thumbUrl}
-            alt=""
-            aria-hidden="true"
-          />
-        )}
-        <img
+        <ProtectedPhoto
+          shot={shot}
+          bitmap={fullBitmap || shot.thumbBitmap}
           className="shot-viewer-image"
-          data-loaded={imageLoaded ? '' : undefined}
-          src={fullSrc || shot.thumbUrl || shot.url}
           alt={shot.title || 'Memory'}
+          dataLoaded={imageLoaded ? '' : undefined}
           onLoad={() => setImageLoaded(true)}
         />
       </div>

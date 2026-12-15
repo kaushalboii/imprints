@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import ProtectedPhoto from './ProtectedPhoto'
 
 export default function ShotCard({ shot, onSelect }) {
   const [pixelsState, setPixelsState] = useState('waiting') // 'waiting' | 'loaded' | 'done'
   const cardRef = useRef(null)
   const canvasRef = useRef(null)
-  const imgRef = useRef(null)
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -29,14 +29,6 @@ export default function ShotCard({ shot, onSelect }) {
     }
   }, [shot.id, shot.palette])
 
-  useEffect(() => {
-    if (imgRef.current?.complete && imgRef.current?.naturalWidth > 0) {
-      setPixelsState('loaded')
-      const t = setTimeout(() => setPixelsState('done'), 620)
-      return () => clearTimeout(t)
-    }
-  }, [shot.url, shot.thumbUrl])
-
   const handleLoad = () => {
     setPixelsState('loaded')
     setTimeout(() => setPixelsState('done'), 620)
@@ -59,13 +51,10 @@ export default function ShotCard({ shot, onSelect }) {
           aria-label={shot.title || 'Open memory'}
           style={{ height: '100%' }}
         >
-          <img
-            ref={imgRef}
+          <ProtectedPhoto
+            shot={shot}
             className="shot-card-image"
-            src={shot.thumbUrl || shot.url}
             alt={shot.title || placeLine || 'Private memory'}
-            loading="lazy"
-            decoding="async"
             onLoad={handleLoad}
           />
         </button>

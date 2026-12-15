@@ -21,6 +21,7 @@ const OWNER_USERNAMES = new Set(
     .filter(Boolean),
 )
 const revokedJtis = new Set()
+const sessionMediaKeys = new Map()
 const GITHUB_REPO = process.env.GITHUB_NOTIFY_REPO || 'kaushalboii/imprints'
 const GITHUB_NOTIFY_TOKEN = (process.env.GITHUB_NOTIFY_TOKEN || '').trim()
 const NOTIFY_EMAIL = (process.env.NOTIFY_EMAIL || 'kaushal.work.0809@gmail.com').trim()
@@ -30,13 +31,7 @@ const SMTP_USER = (process.env.SMTP_USER || '').trim()
 const SMTP_PASS = (process.env.SMTP_PASS || '').trim()
 const RESEND_API_KEY = (process.env.RESEND_API_KEY || '').trim()
 
-const DEFAULT_ORIGINS = [
-  'https://kaushalboii.github.io',
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-  'http://127.0.0.1:5175',
-  'http://127.0.0.1:4177',
-]
+const DEFAULT_ORIGINS = ['https://kaushalboii.github.io']
 
 const ALLOWED_ORIGINS = new Set(
   (process.env.ALLOWED_ORIGINS || DEFAULT_ORIGINS.join(','))
@@ -246,15 +241,21 @@ function constantTimeEquals(aStr, bStr) {
   return crypto.timingSafeEqual(a, b)
 }
 
-function createSessionToken(sub = 'owner') {
+function createSession(sub = 'owner') {
+  const jti = crypto.randomBytes(12).toString('hex')
   const payloadObj = {
     sub,
-    jti: crypto.randomBytes(12).toString('hex'),
+    jti,
     exp: Date.now() + SESSION_TTL_MS,
   }
   const payload = Buffer.from(JSON.stringify(payloadObj)).toString('base64url')
   const sig = crypto.createHmac('sha256', vaultToken).update(payload).digest('hex')
-  return `sess_${payload}.${sig}`
+  const mediaKey = crypto.randomBytes(32)
+  sessionMediaKeys.set(jti, mediaKey)
+  return {
+    token: `sess_${payload}.${sig}`,
+    mediaKey: mediaKey.toString('base64'),
+  }
 }
 
 function parseSessionToken(token) {
@@ -268,22 +269,33 @@ function parseSessionToken(token) {
   if (!constantTimeEquals(sig, expectedSig)) return null
   try {
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
-    if (!parsed?.exp || Date.now() > parsed.exp) return null
-    if (parsed?.jti && revokedJtis.has(parsed.jti)) return null
+    if (!parsed?.exp || Date.now() > parsed.exp) {
+      if (parsed?.jti) sessionMediaKeys.delete(parsed.jti)
+      return null
+    }
+    if (!parsed?.jti || revokedJtis.has(parsed.jti)) return null
+    if (!sessionMediaKeys.has(parsed.jti)) return null
     return parsed
   } catch {
     return null
   }
 }
 
-function getAuthSub(req) {
+function getAuthSession(req) {
   const header = req.headers.authorization || ''
   if (!header.startsWith('Bearer ')) return null
   const supplied = header.slice(7).trim()
   const parsed = parseSessionToken(supplied)
-  if (parsed) return parsed.sub || 'owner'
-  if (constantTimeEquals(supplied, vaultToken)) return 'owner'
-  return null
+  if (!parsed) return null
+  return { sub: parsed.sub || 'owner', jti: parsed.jti }
+}
+
+function encryptSessionMedia(plainBuf, keyBuf) {
+  const iv = crypto.randomBytes(12)
+  const cipher = crypto.createCipheriv('aes-256-gcm', keyBuf, iv)
+  const enc = Buffer.concat([cipher.update(plainBuf), cipher.final()])
+  const tag = cipher.getAuthTag()
+  return Buffer.concat([iv, enc, tag])
 }
 
 function getClientIp(req) {
@@ -312,15 +324,23 @@ function bumpRateLimit(map, ip, windowMs) {
   }
 }
 
+function isOriginAllowed(origin) {
+  if (!origin) return true
+  return ALLOWED_ORIGINS.has('*') || ALLOWED_ORIGINS.has(origin)
+}
+
 function applyCors(req, res) {
   const origin = req.headers.origin
-  if (origin && (ALLOWED_ORIGINS.has('*') || ALLOWED_ORIGINS.has(origin))) {
+  if (origin && isOriginAllowed(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin)
     res.setHeader('Vary', 'Origin')
   }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Imprints-Enc')
   res.setHeader('Access-Control-Max-Age', '86400')
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('Referrer-Policy', 'no-referrer')
+  res.setHeader('X-Frame-Options', 'DENY')
 }
 
 function sendJson(res, status, payload) {
@@ -595,6 +615,11 @@ const server = http.createServer(async (req, res) => {
   const parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`)
   const pathname = parsedUrl.pathname
 
+  if (pathname.startsWith('/api/') && req.headers.origin && !isOriginAllowed(req.headers.origin)) {
+    sendJson(res, 403, { error: 'Forbidden: origin not allowed' })
+    return
+  }
+
   try {
     if (req.method === 'GET' && pathname === '/health') {
       sendJson(res, 200, { ok: true })
@@ -663,7 +688,8 @@ const server = http.createServer(async (req, res) => {
           return
         }
         unlockAttempts.delete(ip)
-        sendJson(res, 200, { ok: true, sub: rawUser, token: createSessionToken('owner') })
+        const sess = createSession('owner')
+        sendJson(res, 200, { ok: true, sub: rawUser, token: sess.token, mediaKey: sess.mediaKey })
         return
       }
 
@@ -679,7 +705,8 @@ const server = http.createServer(async (req, res) => {
       unlockAttempts.delete(ip)
       const sub = `user:${cleanUser}`
       await ensureSpace(sub)
-      sendJson(res, 200, { ok: true, sub, token: createSessionToken(sub) })
+      const sess = createSession(sub)
+      sendJson(res, 200, { ok: true, sub, token: sess.token, mediaKey: sess.mediaKey })
       return
     }
 
@@ -687,17 +714,21 @@ const server = http.createServer(async (req, res) => {
       const header = req.headers.authorization || ''
       if (header.startsWith('Bearer ')) {
         const parsed = parseSessionToken(header.slice(7).trim())
-        if (parsed?.jti) revokedJtis.add(parsed.jti)
+        if (parsed?.jti) {
+          revokedJtis.add(parsed.jti)
+          sessionMediaKeys.delete(parsed.jti)
+        }
       }
       sendJson(res, 200, { ok: true })
       return
     }
 
-    const sub = getAuthSub(req)
-    if (!sub) {
+    const session = getAuthSession(req)
+    if (!session) {
       sendJson(res, 401, { error: 'Unauthorized: invalid or expired session' })
       return
     }
+    const sub = session.sub
 
     if (req.method === 'GET' && pathname === '/api/memories') {
       const memories = await readDb(sub)
@@ -718,13 +749,20 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 404, { error: 'Media not found' })
         return
       }
-      const stat = await fsp.stat(fullPath)
+      const mediaKey = sessionMediaKeys.get(session.jti)
+      if (!mediaKey) {
+        sendJson(res, 401, { error: 'Unauthorized: missing session media key' })
+        return
+      }
+      const plain = await fsp.readFile(fullPath)
+      const encrypted = encryptSessionMedia(plain, mediaKey)
       res.writeHead(200, {
-        'Content-Type': mimeFromFilename(fileName),
-        'Content-Length': stat.size,
-        'Cache-Control': 'private, max-age=31536000, immutable',
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': encrypted.length,
+        'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+        Pragma: 'no-cache',
       })
-      fs.createReadStream(fullPath).pipe(res)
+      res.end(encrypted)
       return
     }
 

@@ -474,7 +474,9 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
   const [modePill, setModePill] = useState({ x: 0, width: 0, ready: false })
   const [webglFailed, setWebglFailed] = useState(false)
 
-  const mediaSignature = shots.map((s) => `${s.id}:${s.thumbUrl || s.url}`).join('|')
+  const mediaSignature = shots
+    .map((s) => `${s.id}:${s.thumbBitmap ? 'bmp' : s.thumbUrl || s.url}`)
+    .join('|')
 
   useEffect(() => {
     const byId = new Map(shots.map((s) => [s.id, s]))
@@ -669,7 +671,23 @@ export default function ShotFlow({ shots, onSelectShot, onTexturesReady, onOpenU
     const readyTimeout = window.setTimeout(fireReady, 2200)
 
     shots.forEach((shot, i) => {
+      if (shot.thumbBitmap) {
+        const tex = uploadTexture(gl, shot.thumbBitmap)
+        if (tex) {
+          cards[i].texture = tex
+          cards[i].aspect = tex.width / tex.height
+          cards[i].loadedAt = elapsedTotal
+        }
+        loadedCount += 1
+        if (loadedCount >= Math.min(8, count)) fireReady()
+        return
+      }
       const src = shot.thumbUrl || shot.url
+      if (!src) {
+        loadedCount += 1
+        if (loadedCount >= count) fireReady()
+        return
+      }
       const img = new Image()
       if (!/^(data|blob):/i.test(src)) {
         img.crossOrigin = 'anonymous'
