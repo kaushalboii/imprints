@@ -108,10 +108,12 @@ export default function ShotViewer({
   sourceRect,
   shots = [],
   theme = 'dark',
+  canEdit = false,
   onClose,
   onNavigate,
   onUpdateShot,
   onDeleteShot,
+  onRequestUnlock,
 }) {
   const [mobileDetailsOpen, setMobileDetailsOpen] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -544,28 +546,40 @@ export default function ShotViewer({
             )}
 
             <div className="imprints-viewer-controls">
-              <button
-                type="button"
-                className="imprints-pill-btn"
-                onClick={() => setEditing(true)}
-              >
-                Edit details
-              </button>
-              {!confirmDelete ? (
-                <button
-                  type="button"
-                  className="imprints-pill-btn imprints-pill-btn-danger"
-                  onClick={() => setConfirmDelete(true)}
-                >
-                  Delete
-                </button>
+              {canEdit ? (
+                <>
+                  <button
+                    type="button"
+                    className="imprints-pill-btn"
+                    onClick={() => setEditing(true)}
+                  >
+                    Edit details
+                  </button>
+                  {!confirmDelete ? (
+                    <button
+                      type="button"
+                      className="imprints-pill-btn imprints-pill-btn-danger"
+                      onClick={() => setConfirmDelete(true)}
+                    >
+                      Delete
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="imprints-pill-btn imprints-pill-btn-danger"
+                      onClick={() => onDeleteShot?.(shot.id)}
+                    >
+                      Confirm delete
+                    </button>
+                  )}
+                </>
               ) : (
                 <button
                   type="button"
-                  className="imprints-pill-btn imprints-pill-btn-danger"
-                  onClick={() => onDeleteShot?.(shot.id)}
+                  className="imprints-pill-btn imprints-pill-btn-primary"
+                  onClick={onRequestUnlock}
                 >
-                  Confirm delete
+                  Unlock Private Vault to Edit
                 </button>
               )}
             </div>

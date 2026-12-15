@@ -1,12 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import ButtonCustom from './ButtonCustom'
-import {
-  clearRemoteVaultConfig,
-  getRemoteVaultConfig,
-  removeVaultPasscode,
-  setRemoteVaultConfig,
-  setVaultPasscode,
-} from '../services/memoryStore'
+import { getRemoteVaultConfig, saveWakeSettings } from '../services/memoryStore'
 
 const VIEWS = [
   { id: 'flow', label: 'Flow' },
@@ -46,35 +40,36 @@ export default function ShotChrome({
   onChangeTheme,
   memoriesCount,
   hasSamples,
-  hasPasscode,
+  vaultUnlocked = false,
   modalOpen = false,
   onOpenUpload,
+  onOpenUnlock,
+  onLockVault,
   onClearSamples,
   onRestoreSamples,
   onExportBackup,
   onImportBackup,
-  onLockNow,
-  onPasscodeChange,
-  onReconnectServer,
 }) {
   const [aboutOpen, setAboutOpen] = useState(false)
   const [themeOpen, setThemeOpen] = useState(false)
   const [hoveredTheme, setHoveredTheme] = useState(null)
   const [switchReady, setSwitchReady] = useState(false)
   const [pillMetrics, setPillMetrics] = useState({ x: 0, width: 0 })
-  const [pinInput, setPinInput] = useState('')
-  const [pinStatus, setPinStatus] = useState('')
   const [importStatus, setImportStatus] = useState('')
   const [remoteCfg, setRemoteCfg] = useState(getRemoteVaultConfig)
   const [showWakeSettings, setShowWakeSettings] = useState(false)
   const [instaboxKeyInput, setInstaboxKeyInput] = useState(() => getRemoteVaultConfig().instaboxApiKey)
   const [machineIdInput, setMachineIdInput] = useState(() => getRemoteVaultConfig().machineId)
-  const [remoteStatus, setRemoteStatus] = useState('')
+  const [wakeStatus, setWakeStatus] = useState('')
   const aboutRef = useRef(null)
   const themeRef = useRef(null)
   const importRef = useRef(null)
   const switchRef = useRef(null)
   const itemRefs = useRef({})
+
+  useEffect(() => {
+    setRemoteCfg(getRemoteVaultConfig())
+  }, [vaultUnlocked, aboutOpen])
 
   useLayoutEffect(() => {
     const measure = () => {
@@ -109,6 +104,9 @@ export default function ShotChrome({
         setAboutOpen((v) => !v)
       } else if (e.key === 'u' || e.key === 'U') {
         onOpenUpload?.()
+      } else if (e.key === 'l' || e.key === 'L') {
+        if (vaultUnlocked) onLockVault?.()
+        else onOpenUnlock?.()
       } else if (e.key === 't' || e.key === 'T') {
         onChangeTheme?.(effectiveTheme === 'light' ? 'dark' : 'light')
       }
@@ -119,49 +117,23 @@ export default function ShotChrome({
       document.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('keydown', onKey)
     }
-  }, [effectiveTheme, modalOpen, onChangeTheme, onOpenUpload])
-
-  const handleSetPin = async (e) => {
-    e.preventDefault()
-    try {
-      const next = await setVaultPasscode(pinInput)
-      onPasscodeChange?.(next)
-      setPinInput('')
-      setPinStatus('Vault passcode enabled')
-      setTimeout(() => setPinStatus(''), 2500)
-    } catch (err) {
-      setPinStatus(err.message)
-    }
-  }
-
-  const handleDisablePin = () => {
-    const next = removeVaultPasscode()
-    onPasscodeChange?.(next)
-    setPinStatus('Passcode removed')
-    setTimeout(() => setPinStatus(''), 2500)
-  }
+  }, [effectiveTheme, modalOpen, vaultUnlocked, onChangeTheme, onOpenUpload, onOpenUnlock, onLockVault])
 
   const handleSaveWakeKey = (e) => {
     e.preventDefault()
     try {
-      const saved = setRemoteVaultConfig({
+      const saved = saveWakeSettings({
         url: remoteCfg.url,
-        token: remoteCfg.token,
         instaboxApiKey: instaboxKeyInput,
         machineId: machineIdInput,
       })
       setRemoteCfg(saved)
       setShowWakeSettings(false)
-      setRemoteStatus(saved.instaboxApiKey ? 'InstaBox auto-wake API key saved' : 'InstaBox API key cleared')
-      setTimeout(() => setRemoteStatus(''), 2500)
+      setWakeStatus(saved.instaboxApiKey ? 'InstaBox auto-wake API key saved' : 'InstaBox API key cleared')
+      setTimeout(() => setWakeStatus(''), 2500)
     } catch (err) {
-      setRemoteStatus(err?.message || 'Could not save settings')
+      setWakeStatus(err?.message || 'Could not save settings')
     }
-  }
-
-  const handleDisconnectRemote = () => {
-    clearRemoteVaultConfig()
-    onReconnectServer?.()
   }
 
   const isLight = effectiveTheme === 'light'
@@ -169,7 +141,7 @@ export default function ShotChrome({
 
   return (
     <header className="shot-chrome">
-      {/* Top-Left: About Drawer */}
+      {/* Top-Left: About & Vault Drawer */}
       <div className="shot-chrome-title">
         <div ref={aboutRef} className={`shot-about ${aboutOpen ? 'shot-about-open' : ''}`.trim()}>
           <ButtonCustom
@@ -204,57 +176,84 @@ export default function ShotChrome({
                   flow, a filterable editorial grid, and an interactive world map.
                 </p>
                 <p className="body" style={{ color: 'var(--neutral-content-support)' }}>
-                  Storing {memoriesCount} {memoriesCount === 1 ? 'memory' : 'memories'} on your InstaBox server (`/data/imprints-vault`) with automatic wake and sync.
+                  {vaultUnlocked
+                    ? `Unlocked — syncing ${memoriesCount} ${memoriesCount === 1 ? 'memory' : 'memories'} directly with your InstaBox server (/data/imprints-vault).`
+                    : `Viewing ${memoriesCount} default sample memories. Enter your vault password to access your private InstaBox archive.`}
                 </p>
               </div>
 
               <div className="shot-about-item" style={{ '--about-index': 2 }}>
                 <div className="shot-about-actions">
-                  <button
-                    type="button"
-                    className="imprints-pill-btn imprints-pill-btn-primary"
-                    onClick={() => {
-                      setAboutOpen(false)
-                      onOpenUpload?.()
-                    }}
-                  >
-                    + Upload Photos
-                  </button>
-                  <button type="button" className="imprints-pill-btn" onClick={onExportBackup}>
-                    Export JSON
-                  </button>
-                  <button
-                    type="button"
-                    className="imprints-pill-btn"
-                    onClick={() => importRef.current?.click()}
-                  >
-                    Import JSON
-                  </button>
-                  <input
-                    ref={importRef}
-                    type="file"
-                    accept="application/json"
-                    style={{ display: 'none' }}
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0]
-                      e.target.value = ''
-                      if (!f) return
-                      try {
-                        const count = await onImportBackup?.(f)
-                        setImportStatus(`Imported ${count ?? 0} memories into vault`)
-                      } catch (err) {
-                        setImportStatus(err?.message || 'Could not import JSON vault backup')
-                      }
-                      setTimeout(() => setImportStatus(''), 3200)
-                    }}
-                  />
-                  {hasSamples ? (
-                    <button type="button" className="imprints-pill-btn" onClick={onClearSamples}>
-                      Clear Samples
-                    </button>
+                  {vaultUnlocked ? (
+                    <>
+                      <button
+                        type="button"
+                        className="imprints-pill-btn imprints-pill-btn-primary"
+                        onClick={() => {
+                          setAboutOpen(false)
+                          onOpenUpload?.()
+                        }}
+                      >
+                        + Upload Photos
+                      </button>
+                      <button type="button" className="imprints-pill-btn" onClick={onExportBackup}>
+                        Export JSON
+                      </button>
+                      <button
+                        type="button"
+                        className="imprints-pill-btn"
+                        onClick={() => importRef.current?.click()}
+                      >
+                        Import JSON
+                      </button>
+                      <input
+                        ref={importRef}
+                        type="file"
+                        accept="application/json"
+                        style={{ display: 'none' }}
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0]
+                          e.target.value = ''
+                          if (!f) return
+                          try {
+                            const count = await onImportBackup?.(f)
+                            setImportStatus(`Imported ${count ?? 0} memories to InstaBox`)
+                          } catch (err) {
+                            setImportStatus(err?.message || 'Could not import JSON vault backup')
+                          }
+                          setTimeout(() => setImportStatus(''), 3200)
+                        }}
+                      />
+                      {hasSamples ? (
+                        <button type="button" className="imprints-pill-btn" onClick={onClearSamples}>
+                          Clear Samples
+                        </button>
+                      ) : (
+                        <button type="button" className="imprints-pill-btn" onClick={onRestoreSamples}>
+                          Restore Samples
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="imprints-pill-btn imprints-pill-btn-danger"
+                        onClick={() => {
+                          setAboutOpen(false)
+                          onLockVault?.()
+                        }}
+                      >
+                        Lock Vault
+                      </button>
+                    </>
                   ) : (
-                    <button type="button" className="imprints-pill-btn" onClick={onRestoreSamples}>
-                      Restore Samples
+                    <button
+                      type="button"
+                      className="imprints-pill-btn imprints-pill-btn-primary"
+                      onClick={() => {
+                        setAboutOpen(false)
+                        onOpenUnlock?.()
+                      }}
+                    >
+                      Unlock Private Vault
                     </button>
                   )}
                 </div>
@@ -265,91 +264,58 @@ export default function ShotChrome({
                 )}
               </div>
 
-              <div className="shot-about-item" style={{ '--about-index': 3 }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 340 }}>
-                  <span className="caption" style={{ color: 'var(--neutral-content-support)' }}>
-                    Passcode Lock (Optional)
-                  </span>
-                  {!hasPasscode ? (
-                    <form onSubmit={handleSetPin} style={{ display: 'flex', gap: 8 }}>
-                      <input
-                        type="password"
-                        className="imprints-input"
-                        placeholder="Set 4+ char PIN"
-                        value={pinInput}
-                        onChange={(e) => setPinInput(e.target.value)}
-                      />
-                      <button type="submit" className="imprints-pill-btn">
-                        Enable
-                      </button>
-                    </form>
-                  ) : (
-                    <div style={{ display: 'flex', gap: 8 }}>
+              {vaultUnlocked && (
+                <div className="shot-about-item" style={{ '--about-index': 3 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 420 }}>
+                    <span className="caption" style={{ color: 'var(--neutral-content-support)' }}>
+                      InstaBox Server Storage (Auto-Wake & Auto-Sync)
+                    </span>
+                    <span className="caption" style={{ fontFamily: 'var(--font-mono)', opacity: 0.85, wordBreak: 'break-all' }}>
+                      {remoteCfg.url}
+                    </span>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       <button
                         type="button"
-                        className="imprints-pill-btn imprints-pill-btn-primary"
-                        onClick={onLockNow}
+                        className="imprints-pill-btn"
+                        onClick={() => setShowWakeSettings((v) => !v)}
                       >
-                        Lock Vault Now
-                      </button>
-                      <button type="button" className="imprints-pill-btn" onClick={handleDisablePin}>
-                        Disable PIN
+                        {showWakeSettings
+                          ? 'Hide Auto-Wake Key'
+                          : remoteCfg.instaboxApiKey
+                            ? 'Auto-Wake Key Set'
+                            : 'Add Auto-Wake Key'}
                       </button>
                     </div>
-                  )}
-                  {pinStatus && <span className="caption">{pinStatus}</span>}
-                </div>
-              </div>
-
-              <div className="shot-about-item" style={{ '--about-index': 4 }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 420 }}>
-                  <span className="caption" style={{ color: 'var(--neutral-content-support)' }}>
-                    InstaBox Server Storage (Auto-Sync Active)
-                  </span>
-                  <span className="caption" style={{ fontFamily: 'var(--font-mono)', opacity: 0.85, wordBreak: 'break-all' }}>
-                    {remoteCfg.url}
-                  </span>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="imprints-pill-btn"
-                      onClick={() => setShowWakeSettings((v) => !v)}
-                    >
-                      {showWakeSettings ? 'Hide Auto-Wake Key' : remoteCfg.instaboxApiKey ? 'Auto-Wake Key Set' : 'Add Auto-Wake Key'}
-                    </button>
-                    <button type="button" className="imprints-pill-btn" onClick={handleDisconnectRemote}>
-                      Switch Token
-                    </button>
+                    {showWakeSettings && (
+                      <form onSubmit={handleSaveWakeKey} style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+                        <input
+                          type="password"
+                          className="imprints-input"
+                          placeholder="InstaBox API Key (ibk_...)"
+                          value={instaboxKeyInput}
+                          onChange={(e) => setInstaboxKeyInput(e.target.value)}
+                        />
+                        <input
+                          className="imprints-input"
+                          placeholder="Machine ID (m_...)"
+                          value={machineIdInput}
+                          onChange={(e) => setMachineIdInput(e.target.value)}
+                        />
+                        <button type="submit" className="imprints-pill-btn imprints-pill-btn-primary" style={{ alignSelf: 'flex-start' }}>
+                          Save Auto-Wake Key
+                        </button>
+                      </form>
+                    )}
+                    {wakeStatus && (
+                      <span className="caption" style={{ color: 'var(--neutral-content-support)' }}>
+                        {wakeStatus}
+                      </span>
+                    )}
                   </div>
-                  {showWakeSettings && (
-                    <form onSubmit={handleSaveWakeKey} style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
-                      <input
-                        type="password"
-                        className="imprints-input"
-                        placeholder="InstaBox API Key (ibk_...)"
-                        value={instaboxKeyInput}
-                        onChange={(e) => setInstaboxKeyInput(e.target.value)}
-                      />
-                      <input
-                        className="imprints-input"
-                        placeholder="Machine ID (m_...)"
-                        value={machineIdInput}
-                        onChange={(e) => setMachineIdInput(e.target.value)}
-                      />
-                      <button type="submit" className="imprints-pill-btn imprints-pill-btn-primary" style={{ alignSelf: 'flex-start' }}>
-                        Save Auto-Wake Key
-                      </button>
-                    </form>
-                  )}
-                  {remoteStatus && (
-                    <span className="caption" style={{ color: 'var(--neutral-content-support)' }}>
-                      {remoteStatus}
-                    </span>
-                  )}
                 </div>
-              </div>
+              )}
 
-              <div className="shot-about-item shot-about-footer" style={{ '--about-index': 5 }}>
+              <div className="shot-about-item shot-about-footer" style={{ '--about-index': 4 }}>
                 <div className="shot-about-author">
                   <div className="shot-about-author-text">
                     <span className="label strong">M Kaushal Maran</span>
@@ -404,23 +370,30 @@ export default function ShotChrome({
           size="s"
           motion="none"
           className="shot-about-trigger"
-          label="Add"
-          shortcut="U"
+          label={vaultUnlocked ? 'Add' : 'Unlock'}
+          shortcut={vaultUnlocked ? 'U' : 'L'}
           icon={
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path
-                d="M8 3.25V12.75M3.25 8H12.75"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-              />
-            </svg>
+            vaultUnlocked ? (
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                <path
+                  d="M8 3.25V12.75M3.25 8H12.75"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                />
+              </svg>
+            ) : (
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                <rect x="3.25" y="7" width="9.5" height="6.5" rx="1.8" stroke="currentColor" strokeWidth="1.4" />
+                <path d="M5.25 7V5a2.75 2.75 0 0 1 5.5 0v2" stroke="currentColor" strokeWidth="1.4" />
+              </svg>
+            )
           }
-          onClick={onOpenUpload}
+          onClick={vaultUnlocked ? onOpenUpload : onOpenUnlock}
         />
       </div>
 
-      {/* Bottom-Left: Theme Switch & Optional Vault Lock */}
+      {/* Bottom-Left: Theme Switch & Vault Lock/Unlock */}
       <div className="shot-chrome-corner">
         <div
           ref={themeRef}
@@ -502,21 +475,40 @@ export default function ShotChrome({
           </div>
         </div>
 
-        {hasPasscode && (
-          <button
-            type="button"
-            className="shot-chrome-social"
-            onClick={onLockNow}
-            title="Lock Private Vault"
-            aria-label="Lock Private Vault"
-            style={{ border: 0, cursor: 'pointer' }}
-          >
+        <button
+          type="button"
+          className="shot-chrome-social"
+          onClick={vaultUnlocked ? onLockVault : onOpenUnlock}
+          title={vaultUnlocked ? 'Lock Private Vault (L)' : 'Unlock Private Vault (L)'}
+          aria-label={vaultUnlocked ? 'Lock Private Vault' : 'Unlock Private Vault'}
+          style={{ border: 0, cursor: 'pointer', position: 'relative' }}
+        >
+          {vaultUnlocked ? (
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+              <rect x="3" y="7" width="10" height="7" rx="2" stroke="currentColor" strokeWidth="1.4" />
+              <path d="M5 7V5a3 3 0 0 1 5.6-1.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            </svg>
+          ) : (
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
               <rect x="3" y="7" width="10" height="7" rx="2" stroke="currentColor" strokeWidth="1.4" />
               <path d="M5 7V5a3 3 0 0 1 6 0v2" stroke="currentColor" strokeWidth="1.4" />
             </svg>
-          </button>
-        )}
+          )}
+          {vaultUnlocked && (
+            <span
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                top: 7,
+                right: 7,
+                width: 6,
+                height: 6,
+                borderRadius: '50%',
+                background: '#ed8008',
+              }}
+            />
+          )}
+        </button>
       </div>
     </header>
   )

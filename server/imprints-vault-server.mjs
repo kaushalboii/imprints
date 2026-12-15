@@ -10,6 +10,7 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || '/data/imprints-vault')
 const IMAGES_DIR = path.join(DATA_DIR, 'images')
 const DB_FILE = path.join(DATA_DIR, 'memories.json')
 const TOKEN_FILE = path.join(DATA_DIR, '.vault-token')
+const PASSWORD_FILE = path.join(DATA_DIR, '.vault-password')
 const MAX_BODY_BYTES = Number(process.env.MAX_BODY_BYTES || 64 * 1024 * 1024)
 
 const DEFAULT_ORIGINS = [
@@ -27,6 +28,25 @@ const ALLOWED_ORIGINS = new Set(
 )
 
 let vaultToken = (process.env.VAULT_TOKEN || '').trim()
+let passwordRecord = null // { salt, hash }
+
+// Simple per-IP brute-force protection for /api/unlock
+const unlockAttempts = new Map()
+const MAX_UNLOCK_FAILS = 8
+const UNLOCK_WINDOW_MS = 60 * 1000
+
+function hashPasswordScrypt(password, saltHex = crypto.randomBytes(16).toString('hex')) {
+  const hash = crypto.scryptSync(String(password), saltHex, 64).toString('hex')
+  return { salt: saltHex, hash }
+}
+
+function verifyPasswordScrypt(password, record) {
+  if (!record?.salt || !record?.hash) return false
+  const derived = crypto.scryptSync(String(password), record.salt, 64)
+  const expected = Buffer.from(record.hash, 'hex')
+  if (derived.length !== expected.length) return false
+  return crypto.timingSafeEqual(derived, expected)
+}
 
 async function ensureStorage() {
   await fsp.mkdir(IMAGES_DIR, { recursive: true })
@@ -39,6 +59,21 @@ async function ensureStorage() {
     } else {
       vaultToken = `imp_${crypto.randomBytes(24).toString('hex')}`
       await fsp.writeFile(TOKEN_FILE, `${vaultToken}\n`, { mode: 0o600 })
+    }
+  }
+
+  const envPassword = (process.env.VAULT_PASSWORD || '').trim()
+  if (envPassword) {
+    passwordRecord = hashPasswordScrypt(envPassword)
+    await fsp.writeFile(PASSWORD_FILE, JSON.stringify(passwordRecord, null, 2), { mode: 0o600 })
+  } else if (fs.existsSync(PASSWORD_FILE)) {
+    try {
+      const parsed = JSON.parse(await fsp.readFile(PASSWORD_FILE, 'utf8'))
+      if (parsed?.salt && parsed?.hash) {
+        passwordRecord = parsed
+      }
+    } catch {
+      passwordRecord = null
     }
   }
 }
@@ -109,15 +144,49 @@ async function removeFilesForMemory(item) {
   }
 }
 
+function constantTimeEquals(aStr, bStr) {
+  if (!aStr || !bStr) return false
+  const a = Buffer.from(aStr)
+  const b = Buffer.from(bStr)
+  if (a.length !== b.length) return false
+  return crypto.timingSafeEqual(a, b)
+}
+
 function isAuthorized(req) {
   const header = req.headers.authorization || ''
   if (!header.startsWith('Bearer ')) return false
   const supplied = header.slice(7).trim()
-  if (!supplied || !vaultToken) return false
-  const a = Buffer.from(supplied)
-  const b = Buffer.from(vaultToken)
-  if (a.length !== b.length) return false
-  return crypto.timingSafeEqual(a, b)
+  return constantTimeEquals(supplied, vaultToken)
+}
+
+function getClientIp(req) {
+  const fwd = req.headers['x-forwarded-for']
+  if (typeof fwd === 'string' && fwd.trim()) return fwd.split(',')[0].trim()
+  return req.socket?.remoteAddress || 'unknown'
+}
+
+function checkRateLimit(ip) {
+  const now = Date.now()
+  const entry = unlockAttempts.get(ip)
+  if (!entry || now - entry.windowStart > UNLOCK_WINDOW_MS) {
+    unlockAttempts.set(ip, { windowStart: now, fails: 0 })
+    return true
+  }
+  return entry.fails < MAX_UNLOCK_FAILS
+}
+
+function recordUnlockFail(ip) {
+  const now = Date.now()
+  const entry = unlockAttempts.get(ip)
+  if (!entry || now - entry.windowStart > UNLOCK_WINDOW_MS) {
+    unlockAttempts.set(ip, { windowStart: now, fails: 1 })
+  } else {
+    entry.fails += 1
+  }
+}
+
+function clearUnlockFails(ip) {
+  unlockAttempts.delete(ip)
 }
 
 function applyCors(req, res) {
@@ -165,6 +234,21 @@ function readJsonBody(req) {
   })
 }
 
+// CLI utility: `node imprints-vault-server.mjs --set-password <password>`
+if (process.argv.includes('--set-password')) {
+  const idx = process.argv.indexOf('--set-password')
+  const pw = (process.argv[idx + 1] || '').trim()
+  if (pw.length < 4) {
+    console.error('Usage: node imprints-vault-server.mjs --set-password "<4+ char password>"')
+    process.exit(1)
+  }
+  await fsp.mkdir(IMAGES_DIR, { recursive: true })
+  const rec = hashPasswordScrypt(pw)
+  await fsp.writeFile(PASSWORD_FILE, JSON.stringify(rec, null, 2), { mode: 0o600 })
+  console.log(`Password updated securely in ${PASSWORD_FILE}`)
+  process.exit(0)
+}
+
 const server = http.createServer(async (req, res) => {
   applyCors(req, res)
 
@@ -185,7 +269,39 @@ const server = http.createServer(async (req, res) => {
         service: 'imprints-vault',
         count: list.length,
         storageDir: DATA_DIR,
+        hasPassword: Boolean(passwordRecord),
       })
+      return
+    }
+
+    if (req.method === 'POST' && pathname === '/api/unlock') {
+      const ip = getClientIp(req)
+      if (!checkRateLimit(ip)) {
+        sendJson(res, 429, { error: 'Too many failed attempts. Try again in a minute.' })
+        return
+      }
+      const body = await readJsonBody(req)
+      const supplied = String(body?.password || '').trim()
+      if (!supplied) {
+        sendJson(res, 400, { error: 'Password is required' })
+        return
+      }
+
+      const matchesPassword = passwordRecord && verifyPasswordScrypt(supplied, passwordRecord)
+      const matchesToken = constantTimeEquals(supplied, vaultToken)
+
+      if (!matchesPassword && !matchesToken) {
+        recordUnlockFail(ip)
+        sendJson(res, 401, {
+          error: passwordRecord
+            ? 'Incorrect vault password'
+            : 'Vault password not set on server yet (enter your imp_... token or set VAULT_PASSWORD on server)',
+        })
+        return
+      }
+
+      clearUnlockFails(ip)
+      sendJson(res, 200, { ok: true, token: vaultToken })
       return
     }
 
@@ -344,6 +460,7 @@ ensureStorage()
     server.listen(PORT, HOST, () => {
       console.log(`Imprints Vault Server listening on http://${HOST}:${PORT}`)
       console.log(`Persistent storage dir: ${DATA_DIR}`)
+      console.log(`Password auth configured: ${passwordRecord ? 'yes' : 'no (set VAULT_PASSWORD or run --set-password)'}`)
       console.log(`Vault Bearer Token: ${vaultToken}`)
     })
   })

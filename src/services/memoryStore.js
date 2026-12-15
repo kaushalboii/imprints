@@ -2,24 +2,32 @@ import { buildSeedMemories } from '../utils/photoTools'
 
 /**
  * Server-only storage engine backed by Kaushal's InstaBox Vault (/data/imprints-vault).
- * Photos and metadata are never persisted in local IndexedDB — media is fetched
- * with Bearer auth into temporary in-memory blob: ObjectURLs for the active tab.
+ * - When locked (default for any visitor or unauthenticated device), renders the 10 built-in
+ *   sample memories in memory without exposing private data.
+ * - When unlocked with Kaushal's password, exchanges the password via POST /api/unlock for
+ *   a Bearer token, wakes the InstaBox server if paused, and syncs directly with /data/imprints-vault.
  */
 
 export const DEFAULT_REMOTE_URL = 'https://4545-agq2i7yzuidu26jymgrfnit3ea.instabox.tech'
 export const DEFAULT_MACHINE_ID = 'm_agq2i7yzuidu26jymgrfnit3ea'
 
 const LEGACY_DB_NAME = 'imprints_private_vault'
-const META_KEY_PIN_HASH = 'imprints_pin_hash_v1'
-const META_KEY_LOCKED = 'imprints_vault_locked_v1'
 const META_KEY_REMOTE_URL = 'imprints_remote_url_v1'
 const META_KEY_REMOTE_TOKEN = 'imprints_remote_token_v1'
 const META_KEY_INSTABOX_KEY = 'imprints_instabox_key_v1'
 const META_KEY_MACHINE_ID = 'imprints_instabox_machine_v1'
 
-// Session-only in-memory ObjectURL cache (never written to browser disk)
+// Session-only in-memory caches (never written to browser disk)
 const mediaUrlCache = new Map()
 const mediaDataUrlPending = new Map()
+let cachedSamples = null
+
+export function listSampleMemories() {
+  if (!cachedSamples) {
+    cachedSamples = buildSeedMemories()
+  }
+  return cachedSamples
+}
 
 export function purgeLocalIndexedDb() {
   try {
@@ -27,6 +35,8 @@ export function purgeLocalIndexedDb() {
       indexedDB.deleteDatabase(LEGACY_DB_NAME)
     }
     localStorage.removeItem('imprints_seeded_v1')
+    localStorage.removeItem('imprints_pin_hash_v1')
+    localStorage.removeItem('imprints_vault_locked_v1')
   } catch {
     // ignore
   }
@@ -54,25 +64,23 @@ export function getRemoteVaultConfig() {
     token,
     instaboxApiKey,
     machineId,
-    configured: Boolean(url && token),
+    unlocked: Boolean(url && token),
   }
 }
 
-export function setRemoteVaultConfig({ url, token, instaboxApiKey, machineId }) {
+export function isVaultUnlocked() {
+  return getRemoteVaultConfig().unlocked
+}
+
+export function saveWakeSettings({ url, instaboxApiKey, machineId }) {
   const cleanUrl = String(url || DEFAULT_REMOTE_URL).trim().replace(/\/+$/, '')
-  const cleanToken = String(token || '').trim()
   const cleanKey = String(instaboxApiKey || '').trim()
   const cleanMachine = String(machineId || DEFAULT_MACHINE_ID).trim()
 
   if (!cleanUrl || !/^https?:\/\/.+/.test(cleanUrl)) {
     throw new Error('Server URL must start with https:// (or http:// for localhost)')
   }
-  if (!cleanToken) {
-    throw new Error('Vault Bearer token is required')
-  }
-
   localStorage.setItem(META_KEY_REMOTE_URL, cleanUrl)
-  localStorage.setItem(META_KEY_REMOTE_TOKEN, cleanToken)
   if (cleanKey) localStorage.setItem(META_KEY_INSTABOX_KEY, cleanKey)
   else localStorage.removeItem(META_KEY_INSTABOX_KEY)
   if (cleanMachine) localStorage.setItem(META_KEY_MACHINE_ID, cleanMachine)
@@ -80,10 +88,10 @@ export function setRemoteVaultConfig({ url, token, instaboxApiKey, machineId }) 
   return getRemoteVaultConfig()
 }
 
-export function clearRemoteVaultConfig() {
+export function lockServerVault() {
   localStorage.removeItem(META_KEY_REMOTE_TOKEN)
   clearSessionMediaCache()
-  return getRemoteVaultConfig()
+  return listSampleMemories()
 }
 
 function sleep(ms) {
@@ -282,37 +290,63 @@ export async function loadFullMediaUrl(shot) {
   return p
 }
 
-export async function testRemoteVaultConnection({ url, token, instaboxApiKey, machineId, onStatus }) {
-  const cleanUrl = String(url || DEFAULT_REMOTE_URL).trim().replace(/\/+$/, '')
-  const cleanToken = String(token || '').trim()
-  const health = await wakeRemoteServer({
-    url: cleanUrl,
-    instaboxApiKey,
-    machineId,
+export async function unlockServerVault({ password, url, instaboxApiKey, machineId, onStatus }) {
+  const cfg = saveWakeSettings({ url, instaboxApiKey, machineId })
+  const cleanPw = String(password || '').trim()
+  if (!cleanPw) throw new Error('Password is required')
+
+  await wakeRemoteServer({
+    url: cfg.url,
+    instaboxApiKey: cfg.instaboxApiKey,
+    machineId: cfg.machineId,
     onStatus,
   })
-  const listRes = await remoteFetch('/api/memories', {}, { url: cleanUrl, token: cleanToken, instaboxApiKey, machineId })
-  if (listRes.status === 401) {
-    throw new Error('Connected to server, but Bearer token was rejected (401)')
+
+  onStatus?.('Verifying vault password...')
+  const unlockRes = await remoteFetch(
+    '/api/unlock',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: cleanPw }),
+    },
+    { ...cfg, token: '' },
+  )
+
+  let sessionToken = ''
+  if (unlockRes.ok) {
+    const data = await unlockRes.json()
+    sessionToken = String(data?.token || '').trim()
+  } else if (unlockRes.status === 404 && cleanPw.startsWith('imp_')) {
+    // Backwards compatibility if server hasn't restarted with /api/unlock yet
+    sessionToken = cleanPw
+  } else {
+    let errMsg = `Unlock failed (HTTP ${unlockRes.status})`
+    try {
+      const errJson = await unlockRes.json()
+      if (errJson?.error) errMsg = errJson.error
+    } catch {
+      // ignore
+    }
+    throw new Error(errMsg)
   }
-  if (!listRes.ok) {
-    throw new Error(`API check failed (HTTP ${listRes.status})`)
+
+  if (!sessionToken) {
+    throw new Error('Server did not return a valid session token')
   }
-  const data = await listRes.json()
-  return {
-    ok: true,
-    count: Array.isArray(data?.memories) ? data.memories.length : 0,
-    storageDir: health?.storageDir || '/data/imprints-vault',
-  }
+
+  localStorage.setItem(META_KEY_REMOTE_TOKEN, sessionToken)
+  clearSessionMediaCache()
+  return listMemories({ onStatus })
 }
 
-// --- Server-Only Repository API ---
+// --- Repository API ---
 
 export async function listMemories({ onStatus } = {}) {
   purgeLocalIndexedDb()
   const cfg = getRemoteVaultConfig()
-  if (!cfg.configured) {
-    throw new Error('AUTH_REQUIRED')
+  if (!cfg.unlocked) {
+    return listSampleMemories()
   }
 
   await wakeRemoteServer({ onStatus })
@@ -320,6 +354,7 @@ export async function listMemories({ onStatus } = {}) {
 
   const res = await remoteFetch('/api/memories')
   if (res.status === 401) {
+    localStorage.removeItem(META_KEY_REMOTE_TOKEN)
     throw new Error('AUTH_INVALID')
   }
   if (!res.ok) {
@@ -331,6 +366,7 @@ export async function listMemories({ onStatus } = {}) {
 }
 
 export async function addMemories(newItems) {
+  if (!isVaultUnlocked()) throw new Error('AUTH_REQUIRED')
   if (!newItems?.length) return listMemories()
   const res = await remoteFetch('/api/memories', {
     method: 'POST',
@@ -345,6 +381,7 @@ export async function addMemories(newItems) {
 }
 
 export async function updateMemory(id, patch) {
+  if (!isVaultUnlocked()) throw new Error('AUTH_REQUIRED')
   const res = await remoteFetch(`/api/memories/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -358,6 +395,7 @@ export async function updateMemory(id, patch) {
 }
 
 export async function deleteMemory(id) {
+  if (!isVaultUnlocked()) throw new Error('AUTH_REQUIRED')
   const res = await remoteFetch(`/api/memories/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   })
@@ -369,6 +407,7 @@ export async function deleteMemory(id) {
 }
 
 export async function clearSampleMemories() {
+  if (!isVaultUnlocked()) throw new Error('AUTH_REQUIRED')
   const res = await remoteFetch('/api/samples', { method: 'DELETE' })
   if (!res.ok) {
     throw new Error(`Clear samples failed (HTTP ${res.status})`)
@@ -378,11 +417,25 @@ export async function clearSampleMemories() {
 }
 
 export async function restoreSampleMemories() {
+  if (!isVaultUnlocked()) throw new Error('AUTH_REQUIRED')
   const seeds = buildSeedMemories()
   return addMemories(seeds)
 }
 
 export async function exportVaultBackup() {
+  if (!isVaultUnlocked()) {
+    return JSON.stringify(
+      {
+        app: 'imprints',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        memories: listSampleMemories(),
+      },
+      null,
+      2,
+    )
+  }
+
   const res = await remoteFetch('/api/memories')
   if (!res.ok) throw new Error(`Export failed (HTTP ${res.status})`)
   const data = await res.json()
@@ -416,6 +469,7 @@ export async function exportVaultBackup() {
 }
 
 export async function importVaultBackup(jsonText) {
+  if (!isVaultUnlocked()) throw new Error('Unlock your private vault before importing')
   const parsed = JSON.parse(jsonText)
   const list = Array.isArray(parsed) ? parsed : parsed?.memories
   if (!Array.isArray(list)) {
@@ -431,52 +485,4 @@ export async function importVaultBackup(jsonText) {
     }))
   if (!clean.length) return listMemories()
   return addMemories(clean)
-}
-
-// --- Client-side Privacy Lock (SHA-256) ---
-
-async function sha256Hex(text) {
-  const bytes = new TextEncoder().encode(`imprints_salt_v1::${text}`)
-  const hash = await crypto.subtle.digest('SHA-256', bytes)
-  return Array.from(new Uint8Array(hash))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('')
-}
-
-export function getVaultLockState() {
-  const hasPasscode = Boolean(localStorage.getItem(META_KEY_PIN_HASH))
-  const isLocked = hasPasscode && localStorage.getItem(META_KEY_LOCKED) === '1'
-  return { hasPasscode, isLocked }
-}
-
-export async function setVaultPasscode(pin) {
-  const clean = String(pin || '').trim()
-  if (clean.length < 4) throw new Error('Passcode must be at least 4 characters')
-  const digest = await sha256Hex(clean)
-  localStorage.setItem(META_KEY_PIN_HASH, digest)
-  localStorage.setItem(META_KEY_LOCKED, '0')
-  return { hasPasscode: true, isLocked: false }
-}
-
-export async function verifyVaultPasscode(pin) {
-  const saved = localStorage.getItem(META_KEY_PIN_HASH)
-  if (!saved) return true
-  const digest = await sha256Hex(String(pin || '').trim())
-  const ok = digest === saved
-  if (ok) {
-    localStorage.setItem(META_KEY_LOCKED, '0')
-  }
-  return ok
-}
-
-export function lockVaultNow() {
-  if (!localStorage.getItem(META_KEY_PIN_HASH)) return false
-  localStorage.setItem(META_KEY_LOCKED, '1')
-  return true
-}
-
-export function removeVaultPasscode() {
-  localStorage.removeItem(META_KEY_PIN_HASH)
-  localStorage.removeItem(META_KEY_LOCKED)
-  return { hasPasscode: false, isLocked: false }
 }

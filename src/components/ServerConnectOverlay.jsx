@@ -1,24 +1,40 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import HugeWord from './HugeWord'
 import ButtonCustom from './ButtonCustom'
 import {
   DEFAULT_MACHINE_ID,
   DEFAULT_REMOTE_URL,
   getRemoteVaultConfig,
-  setRemoteVaultConfig,
-  testRemoteVaultConnection,
+  saveWakeSettings,
+  unlockServerVault,
 } from '../services/memoryStore'
 
-export default function ServerConnectOverlay({ mode = 'auth', initialError = '', onConnected, onRetry }) {
+export default function ServerConnectOverlay({
+  mode = 'auth', // 'auth' | 'offline'
+  subtitle = '',
+  initialError = '',
+  onUnlocked,
+  onRetry,
+  onUseSamples,
+  onClose,
+}) {
   const existing = getRemoteVaultConfig()
   const [url, setUrl] = useState(existing.url || DEFAULT_REMOTE_URL)
-  const [token, setToken] = useState(existing.token || '')
+  const [password, setPassword] = useState('')
   const [instaboxApiKey, setInstaboxApiKey] = useState(existing.instaboxApiKey || '')
   const [machineId, setMachineId] = useState(existing.machineId || DEFAULT_MACHINE_ID)
-  const [showAdvanced, setShowAdvanced] = useState(mode === 'offline' && !existing.instaboxApiKey)
+  const [showAdvanced, setShowAdvanced] = useState(false)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [error, setError] = useState(initialError)
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape' && !busy && onClose) onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [busy, onClose])
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -27,17 +43,33 @@ export default function ServerConnectOverlay({ mode = 'auth', initialError = '',
     setBusy(true)
     setStatus('Waking InstaBox server...')
     try {
-      await testRemoteVaultConnection({
+      const list = await unlockServerVault({
+        password,
         url,
-        token,
         instaboxApiKey,
         machineId,
         onStatus: setStatus,
       })
-      setRemoteVaultConfig({ url, token, instaboxApiKey, machineId })
-      await onConnected?.()
+      onUnlocked?.(list)
     } catch (err) {
-      setError(err?.message || 'Could not reach your InstaBox server.')
+      setError(err?.message || 'Could not unlock private vault.')
+    } finally {
+      setBusy(false)
+      setStatus('')
+    }
+  }
+
+  const handleSaveWakeOnly = async (e) => {
+    e.preventDefault()
+    if (busy) return
+    setError('')
+    setBusy(true)
+    setStatus('Saving key & waking InstaBox server...')
+    try {
+      saveWakeSettings({ url, instaboxApiKey, machineId })
+      await onRetry?.(setStatus)
+    } catch (err) {
+      setError(err?.message || 'Server did not respond yet.')
     } finally {
       setBusy(false)
       setStatus('')
@@ -60,20 +92,43 @@ export default function ServerConnectOverlay({ mode = 'auth', initialError = '',
   }
 
   return (
-    <div className="imprints-vault-lock">
-      <div className="imprints-vault-card" style={{ width: 'min(440px, 100%)' }}>
-        <div style={{ width: 160, margin: '0 auto', opacity: 0.9 }}>
+    <div
+      className="imprints-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={mode === 'offline' ? 'InstaBox Server Offline' : 'Unlock Private Vault'}
+      onClick={() => !busy && onClose?.()}
+    >
+      <div
+        className="imprints-vault-card"
+        style={{ width: 'min(440px, 100%)', position: 'relative' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {onClose && (
+          <button
+            type="button"
+            className="imprints-modal-close"
+            onClick={() => !busy && onClose()}
+            aria-label="Close"
+            style={{ position: 'absolute', top: 16, right: 16 }}
+          >
+            ✕
+          </button>
+        )}
+
+        <div style={{ width: 150, margin: '0 auto', opacity: 0.9 }}>
           <HugeWord word="imprints" enter />
         </div>
 
         <div>
           <h2 className="title6">
-            {mode === 'offline' ? 'InstaBox Server Paused or Offline' : 'Connect InstaBox Storage'}
+            {mode === 'offline' ? 'InstaBox Server Offline' : 'Unlock Private Vault'}
           </h2>
           <p className="caption" style={{ color: 'var(--neutral-content-support)', marginTop: 6, lineHeight: 1.45 }}>
-            {mode === 'offline'
-              ? 'Your memories live safely on /data/imprints-vault. Wake your InstaBox server to sync automatically.'
-              : 'Enter your Vault Bearer token once. This browser will auto-wake and sync directly with your InstaBox server on every visit.'}
+            {subtitle ||
+              (mode === 'offline'
+                ? 'Your private memories are safe on /data/imprints-vault. Wake your InstaBox server or view the sample gallery.'
+                : 'Enter your vault password to sync your private memories from InstaBox.')}
           </p>
         </div>
 
@@ -84,54 +139,57 @@ export default function ServerConnectOverlay({ mode = 'auth', initialError = '',
               variant="primary"
               size="m"
               disabled={busy}
-              label={busy ? 'Waking...' : 'Wake & Retry Sync'}
+              label={busy ? 'Waking...' : 'Wake & Retry'}
               onClick={handleRetry}
             />
+            {onUseSamples && (
+              <button type="button" className="imprints-pill-btn" onClick={onUseSamples} disabled={busy}>
+                View Samples
+              </button>
+            )}
             <button
               type="button"
               className="imprints-pill-btn"
               onClick={() => setShowAdvanced((v) => !v)}
             >
-              {showAdvanced ? 'Hide Settings' : 'Server / Key Settings'}
+              {showAdvanced ? 'Hide Settings' : 'Auto-Wake Key'}
             </button>
           </div>
         )}
 
-        {(mode === 'auth' || showAdvanced) && (
+        {mode === 'auth' && (
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 10, textAlign: 'left' }}>
             <div className="imprints-field">
-              <label>Vault Bearer Token</label>
+              <label>Vault Password</label>
               <input
                 type="password"
-                autoFocus={mode === 'auth'}
+                autoFocus
                 className="imprints-input"
-                placeholder="imp_..."
-                value={token}
+                placeholder="Enter your password"
+                value={password}
                 onChange={(e) => {
-                  setToken(e.target.value)
+                  setPassword(e.target.value)
                   setError('')
                 }}
               />
             </div>
 
-            {mode === 'auth' && (
-              <button
-                type="button"
-                className="caption"
-                onClick={() => setShowAdvanced((v) => !v)}
-                style={{
-                  background: 'none',
-                  border: 0,
-                  padding: 0,
-                  textAlign: 'left',
-                  color: 'var(--neutral-content-support)',
-                  cursor: 'pointer',
-                  textDecoration: 'underline',
-                }}
-              >
-                {showAdvanced ? 'Hide server & auto-wake options' : 'Server URL & InstaBox Auto-Wake API Key (optional)'}
-              </button>
-            )}
+            <button
+              type="button"
+              className="caption"
+              onClick={() => setShowAdvanced((v) => !v)}
+              style={{
+                background: 'none',
+                border: 0,
+                padding: 0,
+                textAlign: 'left',
+                color: 'var(--neutral-content-support)',
+                cursor: 'pointer',
+                textDecoration: 'underline',
+              }}
+            >
+              {showAdvanced ? 'Hide server & auto-wake options' : 'Advanced: server URL & InstaBox auto-wake key'}
+            </button>
 
             {showAdvanced && (
               <>
@@ -165,15 +223,55 @@ export default function ServerConnectOverlay({ mode = 'auth', initialError = '',
               </>
             )}
 
-            <div style={{ display: 'flex', justifyContent: 'center', marginTop: 4 }}>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
               <ButtonCustom
                 type="submit"
                 variant="primary"
                 size="m"
-                disabled={busy || !token.trim()}
-                label={busy ? 'Connecting...' : mode === 'offline' ? 'Save & Wake' : 'Connect & Sync'}
+                disabled={busy || !password.trim()}
+                label={busy ? 'Unlocking...' : 'Unlock Vault'}
+              />
+              {onClose && (
+                <button type="button" className="imprints-pill-btn" onClick={onClose} disabled={busy}>
+                  Continue with Samples
+                </button>
+              )}
+            </div>
+          </form>
+        )}
+
+        {mode === 'offline' && showAdvanced && (
+          <form onSubmit={handleSaveWakeOnly} style={{ display: 'flex', flexDirection: 'column', gap: 8, textAlign: 'left' }}>
+            <div className="imprints-field">
+              <label>InstaBox Server URL</label>
+              <input
+                type="url"
+                className="imprints-input"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
               />
             </div>
+            <div className="imprints-field">
+              <label>InstaBox API Key (ibk_...)</label>
+              <input
+                type="password"
+                className="imprints-input"
+                placeholder="ibk_..."
+                value={instaboxApiKey}
+                onChange={(e) => setInstaboxApiKey(e.target.value)}
+              />
+            </div>
+            <div className="imprints-field">
+              <label>InstaBox Machine ID</label>
+              <input
+                className="imprints-input"
+                value={machineId}
+                onChange={(e) => setMachineId(e.target.value)}
+              />
+            </div>
+            <button type="submit" className="imprints-pill-btn imprints-pill-btn-primary" disabled={busy}>
+              {busy ? 'Waking...' : 'Save & Wake'}
+            </button>
           </form>
         )}
 

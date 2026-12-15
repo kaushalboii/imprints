@@ -4,14 +4,13 @@ import {
   clearSampleMemories,
   deleteMemory,
   exportVaultBackup,
-  getRemoteVaultConfig,
-  getVaultLockState,
   importVaultBackup,
+  isVaultUnlocked,
   listMemories,
-  lockVaultNow,
+  listSampleMemories,
+  lockServerVault,
   restoreSampleMemories,
   updateMemory,
-  verifyVaultPasscode,
 } from './services/memoryStore'
 import Cover from './components/Cover'
 import ShotChrome from './components/ShotChrome'
@@ -20,7 +19,6 @@ import ShotGrid from './components/ShotGrid'
 import ShotMap from './components/ShotMap'
 import ShotViewer from './components/ShotViewer'
 import UploadModal from './components/UploadModal'
-import VaultLockOverlay from './components/VaultLockOverlay'
 import ServerConnectOverlay from './components/ServerConnectOverlay'
 
 function getInitialView() {
@@ -33,11 +31,10 @@ export default function App() {
   const [memories, setMemories] = useState([])
   const [loaded, setLoaded] = useState(false)
   const [texturesReady, setTexturesReady] = useState(false)
-  const [syncStatus, setSyncStatus] = useState('Connecting to InstaBox server...')
-  const [serverState, setServerState] = useState(() =>
-    getRemoteVaultConfig().configured ? 'loading' : 'auth',
-  ) // 'loading' | 'ready' | 'auth' | 'offline'
-  const [serverError, setServerError] = useState('')
+  const [syncStatus, setSyncStatus] = useState('')
+  const [vaultUnlocked, setVaultUnlocked] = useState(isVaultUnlocked)
+  const [unlockModal, setUnlockModal] = useState(null) // null | { mode: 'auth'|'offline', subtitle?, error? }
+  const [pendingUploadAfterUnlock, setPendingUploadAfterUnlock] = useState(false)
   const [view, setView] = useState(getInitialView)
   const [themePref, setThemePref] = useState(() => localStorage.getItem('imprints_theme') || 'dark')
   const [systemDark, setSystemDark] = useState(
@@ -45,7 +42,6 @@ export default function App() {
   )
   const [selected, setSelected] = useState(null) // { shot, sourceRect }
   const [uploadOpen, setUploadOpen] = useState(false)
-  const [vaultState, setVaultState] = useState(getVaultLockState)
   const lastSyncAtRef = useRef(0)
 
   const effectiveTheme = themePref === 'system' ? (systemDark ? 'dark' : 'light') : themePref
@@ -66,19 +62,12 @@ export default function App() {
     localStorage.setItem('imprints_theme', themePref)
   }, [effectiveTheme, themePref])
 
-  const loadFromServer = useCallback(async ({ showCover = false, onStatus } = {}) => {
-    const cfg = getRemoteVaultConfig()
-    if (!cfg.configured) {
-      setServerState('auth')
-      setLoaded(true)
-      setTexturesReady(true)
-      return
+  const loadMemories = useCallback(async ({ onStatus } = {}) => {
+    const unlockedNow = isVaultUnlocked()
+    setVaultUnlocked(unlockedNow)
+    if (unlockedNow) {
+      setSyncStatus('Waking InstaBox server...')
     }
-    if (showCover) {
-      setLoaded(false)
-      setServerState('loading')
-    }
-    setServerError('')
     try {
       const list = await listMemories({
         onStatus: (msg) => {
@@ -88,47 +77,92 @@ export default function App() {
       })
       lastSyncAtRef.current = Date.now()
       setMemories(list)
-      setServerState('ready')
+      setUnlockModal(null)
       setLoaded(true)
       if (getInitialView() !== 'flow' || list.length === 0) {
         setTexturesReady(true)
       }
+      return list
     } catch (err) {
       console.error('Server sync failed:', err)
-      if (err?.message === 'AUTH_REQUIRED' || err?.message === 'AUTH_INVALID') {
-        setServerError(err.message === 'AUTH_INVALID' ? 'Bearer token rejected by server.' : '')
-        setServerState('auth')
-      } else {
-        setServerError(err?.message || 'Could not reach InstaBox server.')
-        setServerState('offline')
-      }
+      // Fallback safely to default sample gallery without ever deleting server data
+      setMemories(listSampleMemories())
       setLoaded(true)
       setTexturesReady(true)
+      if (err?.message === 'AUTH_INVALID' || err?.message === 'AUTH_REQUIRED') {
+        setVaultUnlocked(false)
+        setUnlockModal({
+          mode: 'auth',
+          error: err.message === 'AUTH_INVALID' ? 'Session expired or password changed. Enter password to unlock.' : '',
+        })
+      } else {
+        setUnlockModal({
+          mode: 'offline',
+          error: err?.message || 'Could not reach InstaBox server.',
+        })
+      }
+      return []
     }
   }, [])
 
   useEffect(() => {
-    if (!vaultState.isLocked) {
-      loadFromServer()
-    }
-  }, [vaultState.isLocked, loadFromServer])
+    loadMemories()
+  }, [loadMemories])
 
-  // Auto-wake & re-sync if user returns to the tab after >3 minutes away
+  // Auto-wake & re-sync if user returns to the tab after >3 minutes away while unlocked
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState !== 'visible') return
-      if (vaultState.isLocked || serverState !== 'ready') return
+      if (!isVaultUnlocked() || unlockModal) return
       if (Date.now() - lastSyncAtRef.current > 3 * 60 * 1000) {
-        loadFromServer()
+        loadMemories()
       }
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => document.removeEventListener('visibilitychange', onVisibility)
-  }, [vaultState.isLocked, serverState, loadFromServer])
+  }, [unlockModal, loadMemories])
 
   const changeView = useCallback((nextView) => {
     setView(nextView)
     window.location.hash = nextView === 'flow' ? '' : `#/${nextView}`
+  }, [])
+
+  const openUnlockPrompt = useCallback((subtitle = '') => {
+    setUnlockModal({ mode: 'auth', subtitle, error: '' })
+  }, [])
+
+  const handleOpenUpload = useCallback(() => {
+    if (!isVaultUnlocked()) {
+      setPendingUploadAfterUnlock(true)
+      setUnlockModal({
+        mode: 'auth',
+        subtitle: 'Enter your vault password to upload photos to your InstaBox server.',
+        error: '',
+      })
+      return
+    }
+    setUploadOpen(true)
+  }, [])
+
+  const handleUnlocked = (syncedList) => {
+    lastSyncAtRef.current = Date.now()
+    setVaultUnlocked(true)
+    setMemories(syncedList)
+    setSelected(null)
+    setUnlockModal(null)
+    if (pendingUploadAfterUnlock) {
+      setPendingUploadAfterUnlock(false)
+      setUploadOpen(true)
+    }
+  }
+
+  const handleLockVault = useCallback(() => {
+    const samples = lockServerVault()
+    setVaultUnlocked(false)
+    setSelected(null)
+    setUploadOpen(false)
+    setPendingUploadAfterUnlock(false)
+    setMemories(samples)
   }, [])
 
   const handleSaveMemories = async (items) => {
@@ -187,36 +221,7 @@ export default function App() {
     return Math.max(0, updated.length - prevCount) || updated.length
   }
 
-  const handleUnlock = async (pin) => {
-    const ok = await verifyVaultPasscode(pin)
-    if (ok) setVaultState(getVaultLockState())
-    return ok
-  }
-
-  const handleLockNow = () => {
-    if (lockVaultNow()) {
-      setSelected(null)
-      setUploadOpen(false)
-      setVaultState(getVaultLockState())
-    }
-  }
-
   const hasSamples = useMemo(() => memories.some((m) => m.isSample), [memories])
-
-  if (vaultState.isLocked) {
-    return <VaultLockOverlay onUnlock={handleUnlock} />
-  }
-
-  if (serverState === 'auth' || serverState === 'offline') {
-    return (
-      <ServerConnectOverlay
-        mode={serverState}
-        initialError={serverError}
-        onConnected={() => loadFromServer({ showCover: true })}
-        onRetry={(onStatus) => loadFromServer({ showCover: false, onStatus })}
-      />
-    )
-  }
 
   return (
     <>
@@ -229,16 +234,15 @@ export default function App() {
         onChangeTheme={setThemePref}
         memoriesCount={memories.length}
         hasSamples={hasSamples}
-        hasPasscode={vaultState.hasPasscode}
-        modalOpen={Boolean(selected?.shot) || uploadOpen}
-        onOpenUpload={() => setUploadOpen(true)}
+        vaultUnlocked={vaultUnlocked}
+        modalOpen={Boolean(selected?.shot) || uploadOpen || Boolean(unlockModal)}
+        onOpenUpload={handleOpenUpload}
+        onOpenUnlock={() => openUnlockPrompt()}
+        onLockVault={handleLockVault}
         onClearSamples={handleClearSamples}
         onRestoreSamples={handleRestoreSamples}
         onExportBackup={handleExport}
         onImportBackup={handleImport}
-        onLockNow={handleLockNow}
-        onPasscodeChange={setVaultState}
-        onReconnectServer={() => setServerState('auth')}
       />
 
       <main className="core shot-main">
@@ -247,7 +251,7 @@ export default function App() {
             shots={memories}
             onSelectShot={(shot, sourceRect) => setSelected({ shot, sourceRect })}
             onTexturesReady={() => setTexturesReady(true)}
-            onOpenUpload={() => setUploadOpen(true)}
+            onOpenUpload={handleOpenUpload}
           />
         )}
 
@@ -255,7 +259,7 @@ export default function App() {
           <ShotGrid
             shots={memories}
             onSelectShot={(shot, sourceRect) => setSelected({ shot, sourceRect })}
-            onOpenUpload={() => setUploadOpen(true)}
+            onOpenUpload={handleOpenUpload}
           />
         )}
 
@@ -264,7 +268,7 @@ export default function App() {
             shots={memories}
             theme={effectiveTheme}
             onSelectShot={(shot, sourceRect) => setSelected({ shot, sourceRect })}
-            onOpenUpload={() => setUploadOpen(true)}
+            onOpenUpload={handleOpenUpload}
           />
         )}
       </main>
@@ -275,10 +279,15 @@ export default function App() {
           sourceRect={selected.sourceRect}
           shots={memories}
           theme={effectiveTheme}
+          canEdit={vaultUnlocked}
           onClose={() => setSelected(null)}
           onNavigate={(nextShot) => setSelected({ shot: nextShot, sourceRect: null })}
           onUpdateShot={handleUpdateMemory}
           onDeleteShot={handleDeleteMemory}
+          onRequestUnlock={() => {
+            setSelected(null)
+            openUnlockPrompt('Enter your vault password to edit or manage your private archive.')
+          }}
         />
       )}
 
@@ -286,6 +295,26 @@ export default function App() {
         <UploadModal
           onClose={() => setUploadOpen(false)}
           onSave={handleSaveMemories}
+        />
+      )}
+
+      {unlockModal && (
+        <ServerConnectOverlay
+          mode={unlockModal.mode}
+          subtitle={unlockModal.subtitle}
+          initialError={unlockModal.error}
+          onUnlocked={handleUnlocked}
+          onRetry={(onStatus) => loadMemories({ onStatus })}
+          onUseSamples={() => {
+            const samples = lockServerVault()
+            setVaultUnlocked(false)
+            setMemories(samples)
+            setUnlockModal(null)
+          }}
+          onClose={() => {
+            setPendingUploadAfterUnlock(false)
+            setUnlockModal(null)
+          }}
         />
       )}
     </>
