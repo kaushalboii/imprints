@@ -48,19 +48,15 @@ export default function ShotChrome({
   onLockVault,
   onClearSamples,
   onRestoreSamples,
-  onExportBackup,
-  onImportBackup,
 }) {
   const [aboutOpen, setAboutOpen] = useState(false)
   const [themeOpen, setThemeOpen] = useState(false)
   const [hoveredTheme, setHoveredTheme] = useState(null)
   const [switchReady, setSwitchReady] = useState(false)
   const [pillMetrics, setPillMetrics] = useState({ x: 0, width: 0 })
-  const [importStatus, setImportStatus] = useState('')
   const [remoteCfg, setRemoteCfg] = useState(getRemoteVaultConfig)
   const aboutRef = useRef(null)
   const themeRef = useRef(null)
-  const importRef = useRef(null)
   const switchRef = useRef(null)
   const itemRefs = useRef({})
 
@@ -209,34 +205,6 @@ export default function ShotChrome({
                       >
                         + Upload Photos
                       </button>
-                      <button type="button" className="imprints-pill-btn" onClick={onExportBackup}>
-                        Export JSON
-                      </button>
-                      <button
-                        type="button"
-                        className="imprints-pill-btn"
-                        onClick={() => importRef.current?.click()}
-                      >
-                        Import JSON
-                      </button>
-                      <input
-                        ref={importRef}
-                        type="file"
-                        accept="application/json"
-                        style={{ display: 'none' }}
-                        onChange={async (e) => {
-                          const f = e.target.files?.[0]
-                          e.target.value = ''
-                          if (!f) return
-                          try {
-                            const count = await onImportBackup?.(f)
-                            setImportStatus(`Imported ${count ?? 0} memories to InstaBox`)
-                          } catch (err) {
-                            setImportStatus(err?.message || 'Could not import JSON vault backup')
-                          }
-                          setTimeout(() => setImportStatus(''), 3200)
-                        }}
-                      />
                       {hasSamples ? (
                         <button type="button" className="imprints-pill-btn" onClick={onClearSamples}>
                           Clear Samples
@@ -282,11 +250,6 @@ export default function ShotChrome({
                     </>
                   )}
                 </div>
-                {importStatus && (
-                  <p className="caption" style={{ marginTop: 8, color: 'var(--neutral-content-support)' }}>
-                    {importStatus}
-                  </p>
-                )}
               </div>
 
               {vaultUnlocked && (

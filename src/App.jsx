@@ -3,8 +3,6 @@ import {
   addMemories,
   clearSampleMemories,
   deleteMemory,
-  exportVaultBackup,
-  importVaultBackup,
   isVaultUnlocked,
   listMemories,
   listSampleMemories,
@@ -201,26 +199,6 @@ export default function App() {
     setMemories(updated)
   }
 
-  const handleExport = async () => {
-    const json = await exportVaultBackup()
-    const blob = new Blob([json], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `imprints-vault-${new Date().toISOString().slice(0, 10)}.json`
-    a.click()
-    URL.revokeObjectURL(url)
-  }
-
-  const handleImport = async (file) => {
-    const text = await file.text()
-    const prevCount = memories.length
-    const updated = await importVaultBackup(text)
-    lastSyncAtRef.current = Date.now()
-    setMemories(updated)
-    return Math.max(0, updated.length - prevCount) || updated.length
-  }
-
   const hasSamples = useMemo(() => memories.some((m) => m.isSample), [memories])
 
   return (
@@ -242,8 +220,6 @@ export default function App() {
         onLockVault={handleLockVault}
         onClearSamples={handleClearSamples}
         onRestoreSamples={handleRestoreSamples}
-        onExportBackup={handleExport}
-        onImportBackup={handleImport}
       />
 
       <main className="core shot-main">

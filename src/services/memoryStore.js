@@ -302,21 +302,6 @@ async function fetchMediaBitmap(mediaPath, overrideCfg = null) {
   return bitmap
 }
 
-function blobToDataUrl(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(reader.result)
-    reader.onerror = reject
-    reader.readAsDataURL(blob)
-  })
-}
-
-async function fetchMediaDataUrl(mediaPath) {
-  if (!mediaPath) return ''
-  const blob = await fetchMediaBlob(mediaPath)
-  return blobToDataUrl(blob)
-}
-
 async function hydrateServerMemories(rawList, onStatus) {
   const list = Array.isArray(rawList) ? rawList : []
   if (!list.length) return []
@@ -616,69 +601,4 @@ export async function restoreSampleMemories() {
   if (!isVaultUnlocked()) throw new Error('AUTH_REQUIRED')
   const seeds = buildSeedMemories()
   return addMemories(seeds)
-}
-
-export async function exportVaultBackup() {
-  if (!isVaultUnlocked()) {
-    return JSON.stringify(
-      {
-        app: 'imprints',
-        version: 1,
-        exportedAt: new Date().toISOString(),
-        memories: listSampleMemories(),
-      },
-      null,
-      2,
-    )
-  }
-
-  const res = await remoteFetch('/api/memories')
-  if (!res.ok) throw new Error(`Export failed (HTTP ${res.status})`)
-  const data = await res.json()
-  const list = Array.isArray(data?.memories) ? data.memories : []
-
-  const memories = await Promise.all(
-    list.map(async (item) => {
-      const url = item.imagePath ? await fetchMediaDataUrl(item.imagePath) : ''
-      const thumbUrl =
-        item.thumbPath && item.thumbPath !== item.imagePath
-          ? await fetchMediaDataUrl(item.thumbPath)
-          : url
-      return {
-        ...item,
-        url,
-        thumbUrl,
-      }
-    }),
-  )
-
-  return JSON.stringify(
-    {
-      app: 'imprints',
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      memories,
-    },
-    null,
-    2,
-  )
-}
-
-export async function importVaultBackup(jsonText) {
-  if (!isVaultUnlocked()) throw new Error('Unlock your private vault before importing')
-  const parsed = JSON.parse(jsonText)
-  const list = Array.isArray(parsed) ? parsed : parsed?.memories
-  if (!Array.isArray(list)) {
-    throw new Error('Invalid backup format: missing memories array')
-  }
-  const clean = list
-    .filter((item) => item && item.id && item.url)
-    .map((item) => ({
-      ...item,
-      createdAt: Number.isFinite(item.createdAt) ? item.createdAt : Date.now(),
-      visibility: item.visibility || 'private',
-      isSample: Boolean(item.isSample),
-    }))
-  if (!clean.length) return listMemories()
-  return addMemories(clean)
 }
